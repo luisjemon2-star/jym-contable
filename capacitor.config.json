@@ -1,0 +1,9 @@
+{
+  "appId": "co.jym.contable",
+  "appName": "JyM Contable",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_jym", "iconColor": "#2F49D1" }
+  }
+}

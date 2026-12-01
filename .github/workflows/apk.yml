@@ -1,0 +1,47 @@
+name: Compilar APK
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+      - name: Versión
+        id: v
+        run: |
+          V=$(node -p "require('./package.json').version")
+          IFS=. read MA MI PA <<< "$V"
+          echo "name=$V" >> $GITHUB_OUTPUT
+          echo "code=$((MA*10000+MI*100+PA))" >> $GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run build
+        env: { APP_REPO: '${{ github.repository }}' }
+      - run: npx cap sync android
+      - name: Llave de firma
+        run: echo "${{ secrets.JYM_KEYSTORE_B64 }}" | base64 -d > $RUNNER_TEMP/jym.jks
+      - name: Compilar
+        working-directory: android
+        env:
+          APP_VERSION_NAME: ${{ steps.v.outputs.name }}
+          APP_VERSION_CODE: ${{ steps.v.outputs.code }}
+          JYM_KEYSTORE: ${{ runner.temp }}/jym.jks
+          JYM_KEYSTORE_PASSWORD: ${{ secrets.JYM_KEYSTORE_PASSWORD }}
+          JYM_KEY_ALIAS: jym
+          JYM_KEY_PASSWORD: ${{ secrets.JYM_KEYSTORE_PASSWORD }}
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Publicar versión
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=${{ steps.v.outputs.name }}
+          cp android/app/build/outputs/apk/release/app-release.apk "JyM-Contable-$V.apk"
+          NOTES=$(node -p "(require('./CHANGELOG.json')['$V']||'Versión $V').toString()")
+          gh release create "v$V" "JyM-Contable-$V.apk" --title "JyM Contable $V" --notes "$NOTES" || gh release upload "v$V" "JyM-Contable-$V.apk" --clobber
