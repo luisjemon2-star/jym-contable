@@ -9,12 +9,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 }
-      - uses: android-actions/setup-android@v3
       - name: Versión
         id: v
         run: |
@@ -48,7 +47,9 @@ jobs:
           JYM_KEYSTORE_PASSWORD: ${{ secrets.JYM_KEYSTORE_PASSWORD }}
           JYM_KEY_ALIAS: jym
           JYM_KEY_PASSWORD: ${{ secrets.JYM_KEYSTORE_PASSWORD }}
-        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - name: Publicar versión
         if: steps.v.outputs.nueva == 'si'
         env: { GH_TOKEN: '${{ github.token }}' }
