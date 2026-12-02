@@ -88,7 +88,7 @@ export function pyg(movs, desde, hasta) {
   const porIngreso = {}, porGasto = {}, porCosto = {};
   for (const m of inRange) {
     const d = U(m.d), t = U(m.t), s = +m.s || 0, q = +m.q || 0;
-    if (t === PD) gmf += q;
+    if (m.g) gmf += q;
     if (!acc(t)) continue;
     if (d === 'INGRESO') { ingresos += s; porIngreso[m.e] = (porIngreso[m.e] || 0) + s; }
     else if (d === 'COSTOS_SERVICIOS') { costos += s; porCosto[m.e] = (porCosto[m.e] || 0) + s; }
@@ -126,3 +126,91 @@ export function addMonths(iso, n) {
   return dt.toISOString().slice(0, 10);
 }
 export function frecMonths(f) { return { mensual: 1, bimestral: 2, trimestral: 3, semestral: 6, anual: 12 }[f] || 0; }
+
+// ---------- v1.1: pago de pasivos (P&G, filas 28-29 del Excel) ----------
+// Pago pasivos = pagos de cuota a TC − avances − compras hechas con TC.
+// Positivo: abonaste más de lo que usaste. Negativo: usaste las tarjetas más de lo que pagaste.
+export function pagoPasivos(movs, cards, desde, hasta) {
+  const porTarjeta = cards.map((c) => {
+    const C = U(c), r = { name: c, pagos: 0, avances: 0, compras: 0, movs: [] };
+    for (const m of movs) {
+      if (m.f < desde || m.f > hasta) continue;
+      const e = U(m.e), t = U(m.t), g = U(m.g), s = +m.s || 0, q = +m.q || 0;
+      if ((t === PD || t === CAUS) && e === 'CUOTA ' + C) { r.pagos += s - (t === PD ? q : 0); r.movs.push(m); }
+      else if ((t === PD || t === CAUS) && e === 'AVANCE ' + C) { r.avances += s - (t === PD ? q : 0); r.movs.push(m); }
+      else if ((t === PD || t === CART) && g === C) { r.compras += s - (t === PD ? q : 0); r.movs.push(m); }
+    }
+    r.neto = r.pagos - r.avances - r.compras;
+    return r;
+  });
+  const total = porTarjeta.reduce((a, b) => a + b.neto, 0);
+  return { porTarjeta, total };
+}
+
+// ---------- Reportes diario (REPORTE MES) y anual (REPORTE ANUAL) ----------
+function repClass(m) {
+  const d = U(m.d), t = U(m.t), g = U(m.g);
+  if (d.startsWith('SERVICIOS')) return t === CAUS ? 'gas' : null;
+  if (t !== CAUS && t !== PD) return null;
+  if (d.startsWith('INGRESO')) return 'ing';
+  if (d.startsWith('COSTO')) return 'cos';
+  if (d.startsWith('GASTOS')) return t === PD && g === 'ANTICIPO CLIENTES' ? null : 'gas';
+  return null;
+}
+export function reporteDiario(movs, desde, hasta) {
+  const days = {};
+  for (let d = desde; d <= hasta; d = nextDay(d)) days[d] = { f: d, ing: 0, cos: 0, gas: 0 };
+  for (const m of movs) {
+    if (!days[m.f]) continue;
+    const k = repClass(m); if (k) days[m.f][k] += +m.s || 0;
+  }
+  return Object.values(days);
+}
+export function reporteAnual(movs, year) {
+  const ms = Array.from({ length: 12 }, (_, i) => ({ mes: i + 1, ing: 0, cos: 0, gas: 0 }));
+  for (const m of movs) {
+    if (!m.f.startsWith(year + '-')) continue;
+    const k = repClass(m); if (k) ms[+m.f.slice(5, 7) - 1][k] += +m.s || 0;
+  }
+  ms.forEach((x) => (x.util = x.ing - x.cos - x.gas));
+  return ms;
+}
+function nextDay(iso) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+
+// ---------- Presupuesto (hojas PRESUPUESTO y BITACORA PRESUP) ----------
+// Un ítem de bitácora aplica a una quincena si desde <= inicio y hasta >= fin de la quincena.
+export function quincenas(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return [[`${ym}-01`, `${ym}-15`], [`${ym}-16`, `${ym}-${String(last).padStart(2, '0')}`]];
+}
+export function presupuestoMes(movs, pres, ym, ingresoReal) {
+  const qs = quincenas(ym), items = (pres && pres.items) || [];
+  const conceptos = [...new Set(items.filter((i) => qs.some(([a, b]) => i.desde <= a && i.hasta >= b) || i.desde.startsWith(ym)).map((i) => i.concepto))];
+  for (const i of items) if (!conceptos.includes(i.concepto)) conceptos.push(i.concepto);
+  const rows = conceptos.map((c) => {
+    const proy = qs.map(([a, b]) => items.filter((i) => i.concepto === c && i.desde <= a && i.hasta >= b).reduce((s, i) => s + (+i.valor || 0), 0));
+    const real = qs.map(([a, b]) => movs.filter((m) => m.f >= a && m.f <= b && U(m.e) === U(c) && (U(m.t) === CART || U(m.t) === PD)).reduce((s, m) => s + (+m.s || 0), 0));
+    return { concepto: c, proy, real, proyMes: proy[0] + proy[1], realMes: real[0] + real[1] };
+  }).filter((r) => r.proyMes || r.realMes || items.some((i) => i.concepto === r.concepto && i.desde.slice(0, 7) <= ym));
+  const tot = (k, i) => rows.reduce((s, r) => s + (i == null ? r[k] : r[k][i]), 0);
+  const ing = ((pres && pres.ingresos) || {})[ym] || lastIngreso(pres, ym);
+  const ingresoProy = (+ing.ingreso || 0) + (+ing.extra || 0);
+  const gastoProy = tot('proyMes'), gastoReal = tot('realMes');
+  const reparto = (pres && pres.reparto) || [0.5, 0.3, 0.2];
+  return {
+    ym, qs, rows, ing, ingresoProy, ingresoReal, gastoProy, gastoReal,
+    q: [0, 1].map((i) => ({ proy: tot('proy', i), real: tot('real', i) })),
+    saldoProy: ingresoProy - gastoProy, saldoReal: ingresoReal - gastoReal,
+    reparto: reparto.map((p) => p * ingresoProy),
+  };
+}
+function lastIngreso(pres, ym) {
+  const ks = Object.keys((pres && pres.ingresos) || {}).filter((k) => k <= ym).sort();
+  return ks.length ? pres.ingresos[ks[ks.length - 1]] : { ingreso: 0, extra: 0 };
+}
+export function setPresupuesto(pres, ym, concepto, qIndex, valor) {
+  const [a, b] = quincenas(ym)[qIndex];
+  pres.items = pres.items.filter((i) => !(i.concepto === concepto && i.desde <= a && i.hasta >= b && i.desde >= `${ym}-01`));
+  if (valor) pres.items.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), desde: a, hasta: b, concepto, valor, obs: '' });
+}

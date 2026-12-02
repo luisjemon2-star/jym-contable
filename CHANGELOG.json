@@ -1,3 +1,4 @@
 {
-  "1.0.0": "Primera versión: saldos de bancos y tarjetas con rango de fechas, movimientos, estado de resultados, cuentas por cobrar y por pagar, gastos programados con causación automática y notificación de pago."
+  "1.0.0": "Primera versión: saldos de bancos y tarjetas con rango de fechas, movimientos, estado de resultados, cuentas por cobrar y por pagar, gastos programados con causación automática y notificación de pago.",
+  "1.1.0": "Novedades: presupuesto por quincena (proyectado vs real, reparto 50/30/20); gráficas de cómo vas en el mes, movimiento diario y análisis anual; pago de pasivos y utilidad después del pago en el estado de resultados; informe de pagos, compras y avances por tarjeta; gráficas de bancos y tarjetas; modo noche automático o manual; maestro de terceros con búsqueda y creación; movimientos por uno, varios meses o todo el año."
 }
