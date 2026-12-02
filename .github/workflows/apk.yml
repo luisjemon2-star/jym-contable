@@ -36,7 +36,10 @@ jobs:
         run: |
           [ -n "$KS" ] || { echo "::error::Falta el secreto JYM_KEYSTORE_B64"; exit 1; }
           [ -n "$PW" ] || { echo "::error::Falta el secreto JYM_KEYSTORE_PASSWORD"; exit 1; }
-          echo "$KS" | tr -d '[:space:]' | base64 -d > $RUNNER_TEMP/jym.jks
+          C=$(printf '%s' "$KS" | tr -d '[:space:]')
+          echo "JYM_KEYSTORE_B64 tiene ${#C} caracteres (deben ser 3568); empieza por ${C:0:6}"
+          echo "JYM_KEYSTORE_PASSWORD tiene ${#PW} caracteres (deben ser 24)"
+          printf '%s' "$C" | base64 -d > $RUNNER_TEMP/jym.jks || { echo "::error::JYM_KEYSTORE_B64 no es válido: pega de nuevo TODO el contenido de JYM_KEYSTORE_B64.txt"; exit 1; }
       - name: Compilar
         if: steps.v.outputs.nueva == 'si'
         working-directory: android
