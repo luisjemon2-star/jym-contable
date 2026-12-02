@@ -38,7 +38,7 @@ jobs:
           [ -n "$PW" ] || { echo "::error::Falta el secreto JYM_KEYSTORE_PASSWORD"; exit 1; }
           C=$(printf '%s' "$KS" | tr -d '[:space:]')
           echo "JYM_KEYSTORE_B64 tiene ${#C} caracteres (deben ser 3568); empieza por ${C:0:6}"
-          PW=$(printf '%s' "$PW" | tr -d '[:space:]')
+          PW=$(printf '%s' "$PW" | LC_ALL=C tr -cd 'A-Za-z0-9_-')
           echo "JYM_KEYSTORE_PASSWORD tiene ${#PW} caracteres (deben ser 24)"
           echo "::add-mask::$PW"
           echo "JYM_PW=$PW" >> $GITHUB_ENV
