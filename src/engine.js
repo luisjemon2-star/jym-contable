@@ -3,7 +3,34 @@
 // f=fecha(YYYY-MM-DD) d=grupo e=concepto t=tipo pago g=forma de pago h=id tercero i=tercero
 // m=descripción n=subtotal o=iva5 p=iva19 q=4x1000 r=impoconsumo s=total
 
-export const PD = 'PAGO DIRECTO', CAUS = 'CAUSACION', CART = 'CARTERA';
+export const PD = 'PAGO DIRECTO', CAUS = 'CAUSACION', CART = 'CARTERA', AJUSTE = 'AJUSTE';
+// Conceptos y medios del sistema (no se pueden renombrar ni borrar porque el motor los reconoce)
+export const ANT_REC = 'ANTICIPOS RECIBIDOS', ANT_ENT = 'ANTICIPOS ENTREGADOS';
+export const MED_ANT_CLI = 'ANTICIPO CLIENTES', MED_ANT_PRO = 'ANTICIPO PROVEEDORES';
+export const isAnticipo = (m) => { const e = (m.e || '').toUpperCase().trim(); return e === ANT_REC || e === ANT_ENT; };
+
+// Clases NIIF de los grupos: deciden en qué estado financiero aparece cada movimiento
+export const CLASES = { ingreso: 'Ingreso', costo: 'Costo', gasto: 'Gasto', financiero: 'Gasto financiero', activo: 'Activo', pasivo: 'Pasivo', patrimonio: 'Patrimonio', traslado: 'Movimiento entre cuentas' };
+export function defaultParams(conceptos = {}) {
+  const G = (id, clase, extra = []) => ({ id, clase, activo: true, conceptos: [...new Set([...(conceptos[id] || []), ...extra])].map((n) => ({ n, activo: true })) });
+  return { grupos: [
+    G('INGRESO', 'ingreso'), G('COSTOS_SERVICIOS', 'costo'), G('GASTOS_VARIOS', 'gasto'), G('SERVICIOS_GENERALES', 'gasto'),
+    G('SERVICIOS_PUBLICOS', 'gasto'), G('DEPRECIACION', 'gasto'), G('GASTOS_FINANCIEROS', 'financiero'),
+    G('PROPIEDAD_PLANTA_EQUIPO', 'activo', ['EQUIPO CELULAR', 'MOTOCICLETA']), G('PRESTAMOS', 'activo'),
+    G('PASIVOS', 'pasivo'), G('TRASLADO_DE_FONDOS', 'traslado'),
+  ] };
+}
+let _clase = null;
+export function setParams(params) {
+  _clase = {};
+  for (const g of (params && params.grupos) || []) _clase[g.id.toUpperCase()] = g.clase;
+}
+const DEF_CLASE = { INGRESO: 'ingreso', COSTOS_SERVICIOS: 'costo', GASTOS_VARIOS: 'gasto', SERVICIOS_PUBLICOS: 'gasto', SERVICIOS_GENERALES: 'gasto', DEPRECIACION: 'gasto', GASTOS_FINANCIEROS: 'financiero', PROPIEDAD_PLANTA_EQUIPO: 'activo', PRESTAMOS: 'activo', PASIVOS: 'pasivo', TRASLADO_DE_FONDOS: 'traslado' };
+export function claseDe(m) {
+  if (isAnticipo(m)) return (m.e || '').toUpperCase().trim() === ANT_REC ? 'pasivo' : 'activo';
+  const d = (m.d || '').toUpperCase().trim();
+  return (_clase && _clase[d]) || DEF_CLASE[d] || (d.startsWith('GASTOS') || d.startsWith('SERVICIOS') ? 'gasto' : d.startsWith('INGRESO') ? 'ingreso' : d.startsWith('COSTO') ? 'costo' : '');
+}
 const U = (x) => (x || '').toUpperCase().trim();
 
 export const DEFAULT_ACCOUNTS = [
@@ -40,7 +67,8 @@ export function bankEffect(m, acc) {
       (d === 'PRESTAMOS' && t === CART) ||
       (d === 'PASIVOS' && e.startsWith('ACREEDORES') && t === PD) ||
       (e.startsWith('AVANCE TC') && t === PD) ||
-      (d === 'TRASLADO_DE_FONDOS' && e === 'SALDOS_INICIALES');
+      (d === 'TRASLADO_DE_FONDOS' && e === 'SALDOS_INICIALES') ||
+      e === ANT_REC;
     if (isIn) v += s;
     else if (t === PD || t === CART) v -= s;
   }
@@ -81,7 +109,7 @@ export function balances(movs, accounts, desde, hasta) {
 }
 
 // Estado de resultados (P&G) por concepto
-export function pyg(movs, desde, hasta) {
+export function pyg(movs, desde, hasta, activosFijos = []) {
   const inRange = movs.filter((m) => m.f >= desde && m.f <= hasta);
   const acc = (t) => t === CAUS || t === PD;
   let ingresos = 0, costos = 0, financieros = 0, gmf = 0;
@@ -90,31 +118,119 @@ export function pyg(movs, desde, hasta) {
     const d = U(m.d), t = U(m.t), s = +m.s || 0, q = +m.q || 0;
     if (m.g) gmf += q;
     if (!acc(t)) continue;
-    if (d === 'INGRESO') { ingresos += s; porIngreso[m.e] = (porIngreso[m.e] || 0) + s; }
-    else if (d === 'COSTOS_SERVICIOS') { costos += s; porCosto[m.e] = (porCosto[m.e] || 0) + s; }
-    else if (['GASTOS_VARIOS', 'SERVICIOS_PUBLICOS', 'SERVICIOS_GENERALES'].includes(d)) {
+    const cl = claseDe(m);
+    if (cl === 'ingreso') { ingresos += s; porIngreso[m.e] = (porIngreso[m.e] || 0) + s; }
+    else if (cl === 'costo') { costos += s; porCosto[m.e] = (porCosto[m.e] || 0) + s; }
+    else if (cl === 'gasto') {
       const v = s - (t === PD ? q : 0); porGasto[m.e || d] = (porGasto[m.e || d] || 0) + v;
-    } else if (d === 'GASTOS_FINANCIEROS') financieros += s - (t === PD ? q : 0);
+    } else if (cl === 'financiero') financieros += s - (t === PD ? q : 0);
   }
   financieros += gmf;
+  for (const a of activosFijos) {
+    const dep = depreciacion(a, hasta) - depreciacion(a, prevDay(desde));
+    if (dep > 0.5) porGasto['DEPRECIACION ' + a.nombre.toUpperCase()] = (porGasto['DEPRECIACION ' + a.nombre.toUpperCase()] || 0) + dep;
+  }
   const gastos = Object.values(porGasto).reduce((a, b) => a + b, 0);
   const bruta = ingresos - costos, operacional = bruta - gastos, neta = operacional - financieros;
   return { ingresos, costos, bruta, gastos, operacional, financieros, gmf, neta, porIngreso, porGasto, porCosto };
 }
 
-// Cuentas por cobrar y por pagar por tercero (lógica de hojas CXC / CXP)
-export function cartera(movs, terceros) {
+// Cuentas por cobrar y por pagar por tercero (lógica de hojas CXC / CXP).
+// AJUSTE: depuración que solo mueve la cartera (no toca bancos ni resultados).
+export function cartera(movs, terceros, hasta = '9999-12-31') {
   const name = (id, fb) => (terceros.find((t) => t.id === id) || {}).n || fb || id;
   const cxc = {}, cxp = {};
   for (const m of movs) {
+    if (m.f > hasta || isAnticipo(m)) continue;
     const d = U(m.d), t = U(m.t), s = +m.s || 0, k = m.h || m.i || '—';
-    const isC = d === 'PRESTAMOS' || d === 'INGRESO';
+    if (t !== CAUS && t !== CART && t !== AJUSTE) continue;
+    const isC = d === 'PRESTAMOS' || d === 'INGRESO' || claseDe(m) === 'ingreso';
     const bag = isC ? cxc : cxp;
-    if (t === CAUS) { bag[k] = bag[k] || { id: k, n: name(m.h, m.i), causado: 0, pagado: 0, movs: [] }; bag[k].causado += s; bag[k].movs.push(m); }
-    if (t === CART) { bag[k] = bag[k] || { id: k, n: name(m.h, m.i), causado: 0, pagado: 0, movs: [] }; bag[k].pagado += s; bag[k].movs.push(m); }
+    bag[k] = bag[k] || { id: k, n: name(m.h, m.i), causado: 0, pagado: 0, movs: [], prestamo: 0 };
+    if (t === CAUS) { bag[k].causado += s; if (d === 'PRESTAMOS') bag[k].prestamo += s; } else { bag[k].pagado += s; if (d === 'PRESTAMOS') bag[k].prestamo -= s; }
+    bag[k].movs.push(m);
   }
   const fin = (o) => Object.values(o).map((x) => ({ ...x, saldo: x.causado - x.pagado })).filter((x) => Math.abs(x.saldo) > 0.5).sort((a, b) => b.saldo - a.saldo);
   return { cxc: fin(cxc), cxp: fin(cxp) };
+}
+
+// Anticipos por tercero: recibidos de clientes (pasivo) y entregados a proveedores (activo).
+// Se crean con el concepto ANTICIPOS RECIBIDOS / ENTREGADOS y se cruzan con la forma de pago ANTICIPO CLIENTES / PROVEEDORES.
+export function anticipos(movs, terceros, hasta = '9999-12-31') {
+  const name = (id, fb) => (terceros.find((t) => t.id === id) || {}).n || fb || id;
+  const rec = {}, ent = {};
+  for (const m of movs) {
+    if (m.f > hasta) continue;
+    const e = U(m.e), t = U(m.t), g = U(m.g), s = +m.s || 0, k = m.h || m.i || '—';
+    let bag = null, v = 0;
+    if (e === ANT_REC && t !== CART) { bag = rec; v = t === AJUSTE ? -s : s; }
+    else if (e === ANT_ENT && t !== CART) { bag = ent; v = t === AJUSTE ? -s : s; }
+    else if (t === CART && g === MED_ANT_CLI) { bag = rec; v = -s; }
+    else if (t === CART && g === MED_ANT_PRO) { bag = ent; v = -s; }
+    if (!bag) continue;
+    bag[k] = bag[k] || { id: k, n: name(m.h, m.i), saldo: 0, movs: [] };
+    bag[k].saldo += v; bag[k].movs.push(m);
+  }
+  const fin = (o) => Object.values(o).filter((x) => Math.abs(x.saldo) > 0.5).sort((a, b) => b.saldo - a.saldo);
+  return { recibidos: fin(rec), entregados: fin(ent) };
+}
+
+// Propiedad, planta y equipo: depreciación en línea recta (NIIF para Pymes, sección 17).
+// Se deprecia por meses completos desde el mes de compra: (costo − valor residual) / vida útil en meses.
+function prevDay(iso) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
+export function mesesUso(desde, hasta) {
+  if (hasta < desde) return 0;
+  const [y1, m1] = desde.split('-').map(Number), [y2, m2, d2] = hasta.split('-').map(Number);
+  const last = new Date(Date.UTC(y2, m2, 0)).getUTCDate();
+  return (y2 - y1) * 12 + (m2 - m1) + (d2 === last ? 1 : 0);
+}
+export function depreciacion(a, hasta) {
+  if (!a || !a.fecha || hasta < a.fecha) return 0;
+  const base = Math.max(0, (+a.costo || 0) - (+a.residual || 0)), n = Math.max(1, +a.vidaMeses || 1);
+  return Math.min(base, (base / n) * mesesUso(a.fecha, hasta));
+}
+
+// Estado de situación financiera (Activo = Pasivo + Patrimonio) a una fecha de corte
+export function situacion({ movs, accounts, terceros, activos = [], cierres = {} }, hasta) {
+  const bal = balances(movs, accounts.filter((a) => a.type !== 'anticipo'), '0000-01-01', hasta);
+  const efectivo = bal.filter((b) => b.type === 'bank').reduce((a, b) => a + b.saldo, 0);
+  const tc = bal.filter((b) => b.type === 'tc');
+  const c = cartera(movs, terceros, hasta), an = anticipos(movs, terceros, hasta);
+  const pos = (arr) => arr.filter((x) => x.saldo > 0).reduce((a, x) => a + x.saldo, 0);
+  const neg = (arr) => arr.filter((x) => x.saldo < 0).reduce((a, x) => a - x.saldo, 0);
+  const prestamos = c.cxc.reduce((a, x) => a + Math.max(0, Math.min(x.saldo, x.prestamo)), 0);
+  const cxcTot = pos(c.cxc), clientes = cxcTot - prestamos;
+  const ppe = activos.filter((a) => a.fecha <= hasta).map((a) => ({ nombre: a.nombre, costo: +a.costo || 0, dep: depreciacion(a, hasta) }));
+  const ppeNeto = ppe.reduce((s, a) => s + a.costo - a.dep, 0);
+  const financiado = activos.filter((a) => a.fecha <= hasta && +a.financiado > 0).map((a) => {
+    const pagos = movs.filter((m) => m.f <= hasta && m.f >= a.fecha && U(m.e) === 'CUOTA EQUIPO FINANCIADO' && (U(m.t) === PD || U(m.t) === CART) && (!a.acreedor || m.h === a.acreedor)).reduce((s, m) => s + (+m.s || 0) - (+m.q || 0), 0);
+    return { nombre: a.nombre, saldo: Math.max(0, (+a.financiado || 0) - pagos) };
+  });
+  const activo = {
+    corriente: [['Efectivo y equivalentes', efectivo], ['Cuentas por cobrar a clientes', clientes], ['Préstamos por cobrar', prestamos], ['Anticipos entregados', pos(an.entregados)], ['Saldos a favor con proveedores', neg(c.cxp)]],
+    noCorriente: [['Propiedad, planta y equipo (costo)', ppe.reduce((s, a) => s + a.costo, 0)], ['Depreciación acumulada', -ppe.reduce((s, a) => s + a.dep, 0)]],
+  };
+  const pasivo = {
+    corriente: [['Tarjetas de crédito', tc.reduce((a, b) => a + (b.deuda || 0), 0)], ['Cuentas por pagar a proveedores', pos(c.cxp)], ['Anticipos recibidos de clientes', pos(an.recibidos)], ['Saldos a favor de clientes', neg(c.cxc)], ['Obligación por equipos financiados', financiado.reduce((s, x) => s + x.saldo, 0)]],
+    noCorriente: [],
+  };
+  const sum = (rows) => rows.reduce((a, [, v]) => a + v, 0);
+  const A = sum(activo.corriente) + sum(activo.noCorriente), P = sum(pasivo.corriente) + sum(pasivo.noCorriente);
+  const year = hasta.slice(0, 4);
+  const acumulados = Object.entries(cierres).filter(([y]) => y < year).reduce((a, [, c2]) => a + (+c2.resultado || 0), 0);
+  const ejercicio = pyg(movs, `${year}-01-01`, hasta, activos).neta;
+  const patrimonio = A - P;
+  return { hasta, activo, pasivo, A, P, patrimonio, ppe, tc, cxc: c.cxc, cxp: c.cxp, anticipos: an,
+    patrimonioDet: [['Resultado del ejercicio ' + year, ejercicio], ['Resultados de ejercicios anteriores', acumulados], ['Patrimonio inicial y otros ajustes', patrimonio - ejercicio - acumulados]] };
+}
+
+// P&G comparativo: mismas filas para varios años (año completo o hasta la misma fecha)
+export function pygComparativo(movs, years, cards, activos = [], mismaFecha = null) {
+  return years.map((y) => {
+    const desde = `${y}-01-01`, hasta = mismaFecha ? `${y}-${mismaFecha}` : `${y}-12-31`;
+    const p = pyg(movs, desde, hasta, activos), pp = pagoPasivos(movs, cards, desde, hasta);
+    return { y, ...p, pagoPas: pp.total, despues: p.neta - Math.abs(pp.total) };
+  });
 }
 
 // Gastos programados: genera las causaciones vencidas (fecha de causación <= hoy)
@@ -149,12 +265,13 @@ export function pagoPasivos(movs, cards, desde, hasta) {
 
 // ---------- Reportes diario (REPORTE MES) y anual (REPORTE ANUAL) ----------
 function repClass(m) {
-  const d = U(m.d), t = U(m.t), g = U(m.g);
-  if (d.startsWith('SERVICIOS')) return t === CAUS ? 'gas' : null;
+  const t = U(m.t), g = U(m.g);
   if (t !== CAUS && t !== PD) return null;
-  if (d.startsWith('INGRESO')) return 'ing';
-  if (d.startsWith('COSTO')) return 'cos';
-  if (d.startsWith('GASTOS')) return t === PD && g === 'ANTICIPO CLIENTES' ? null : 'gas';
+  if (isAnticipo(m)) return null;
+  const cl = claseDe(m);
+  if (cl === 'ingreso') return 'ing';
+  if (cl === 'costo') return 'cos';
+  if (cl === 'gasto' || (cl === 'financiero' && U(m.d).startsWith('GASTOS'))) return t === PD && g === 'ANTICIPO CLIENTES' ? null : 'gas';
   return null;
 }
 export function reporteDiario(movs, desde, hasta) {
