@@ -40,6 +40,7 @@ jobs:
           echo "JYM_KEYSTORE_B64 tiene ${#C} caracteres (deben ser 3568); empieza por ${C:0:6}"
           PW=$(printf '%s' "$PW" | tr -d '[:space:]')
           echo "JYM_KEYSTORE_PASSWORD tiene ${#PW} caracteres (deben ser 24)"
+          echo "::add-mask::$PW"
           echo "JYM_PW=$PW" >> $GITHUB_ENV
           printf '%s' "$C" | base64 -d > $RUNNER_TEMP/jym.jks || { echo "::error::JYM_KEYSTORE_B64 no es válido: pega de nuevo TODO el contenido de JYM_KEYSTORE_B64.txt"; exit 1; }
       - name: Compilar
