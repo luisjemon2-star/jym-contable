@@ -15,7 +15,7 @@ import {
   DEFAULT_ACCOUNTS, balances, pyg, cartera, calcGMF, totalOf, addMonths, frecMonths, PD, CAUS, CART,
   pagoPasivos, reporteDiario, reporteAnual, presupuestoMes, setPresupuesto, quincenas,
   AJUSTE, ANT_REC, ANT_ENT, MED_ANT_CLI, MED_ANT_PRO, CLASES, defaultParams, setParams, claseDe,
-  anticipos, depreciacion, situacion, pygComparativo,
+  anticipos, depreciacion, situacion, pygComparativo, comprasSinFicha, PPE_GRUPO,
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
 
@@ -172,7 +172,11 @@ function pickFile(cb) {
     try {
       const data = JSON.parse(await inp.files[0].text());
       if (data.tipo === 'complemento') return mergeComplemento(data);
-      if (data.tipo === 'paquete') { if (!S) return toast('Primero carga tus datos'); return paqueteSheet(data); }
+      if (data.tipo === 'paquete' || data.tipo === 'paquete2') {
+        if (!S) return toast('Primero carga tus datos');
+        if (data.minVersion && newer(data.minVersion, VERSION)) return toast(`Este archivo necesita la versión ${data.minVersion}. Actualiza la app primero.`);
+        return paqueteSheet(data);
+      }
       if (!Array.isArray(data.movs)) throw 0; cb(data);
     }
     catch { toast('El archivo no es un respaldo de JyM Contable'); }
@@ -364,11 +368,15 @@ function movDetail(id) {
       <span>Tercero</span><b>${esc(m.i || '—')}</b><span>Descripción</span><b>${esc(m.m || '—')}</b>
       <span>Subtotal</span><b class="num">${money(m.n)}</b>${m.q ? `<span>4x1000</span><b class="num">${money(m.q)}</b>` : ''}
       ${m.o || m.p ? `<span>IVA</span><b class="num">${money((m.o || 0) + (m.p || 0))}</b>` : ''}</div>
+    ${m.d === PPE_GRUPO && m.t !== CART ? `<button class="btn soft block" id="ficha" style="margin-bottom:10px">${(S.activos || []).some((x) => x.movId === m.id) ? 'Ver ficha del activo' : 'Completar ficha del activo (vida útil)'}</button>` : ''}
     <div class="actions"><button class="btn danger" id="del">Eliminar</button><button class="btn" id="ed">Editar</button></div>`, (el) => {
     $('#ed', el).onclick = () => movForm(m);
+    if ($('#ficha', el)) $('#ficha', el).onclick = () => { const fa = S.activos.find((x) => x.movId === m.id); activoForm(fa || null, fa ? null : { movId: m.id, nombre: m.m || m.e, costo: m.n, fecha: m.f, concepto: m.e }); };
     $('#del', el).onclick = () => {
       if (isClosed(m.f)) return toast(`El año ${m.f.slice(0, 4)} está cerrado. Reábrelo en Ajustes para modificarlo.`);
-      if (!confirm('¿Eliminar este movimiento? No se puede deshacer.')) return;
+      const fa = (S.activos || []).find((x) => x.movId === id);
+      if (!confirm(fa ? `¿Eliminar esta compra? También se elimina el activo "${fa.nombre}" del balance. No se puede deshacer.` : '¿Eliminar este movimiento? No se puede deshacer.')) return;
+      if (fa) S.activos = S.activos.filter((x) => x !== fa);
       S.movs = S.movs.filter((x) => x.id !== id); save(); closeSheet(); render(); toast('Movimiento eliminado');
     };
   });
@@ -378,6 +386,7 @@ function movDetail(id) {
 const PLANTILLAS = {
   gasto: { label: 'Gasto', d: 'GASTOS_VARIOS', t: PD },
   ingreso: { label: 'Ingreso', d: 'INGRESO', t: PD },
+  activo: { label: 'Activo', d: PPE_GRUPO, t: PD },
   pagotc: { label: 'Pago tarjeta', d: 'PASIVOS', t: PD, pre: 'CUOTA ' },
   avance: { label: 'Avance', d: 'PASIVOS', t: PD, pre: 'AVANCE ' },
   traslado: { label: 'Traslado', d: 'TRASLADO_DE_FONDOS', t: PD },
@@ -388,9 +397,11 @@ function conceptosDe(d) {
   const g = S.params.grupos.find((x) => x.id === d);
   return g ? g.conceptos.filter((c) => c.activo !== false).map((c) => c.n) : [];
 }
-function movForm(m0) {
+function movForm(m0, pl0, e0) {
+  if (!m0 && pl0 === 'activo') return compraActivoForm();
   const m = m0 ? { ...m0 } : { id: uid(), f: today(), d: 'GASTOS_VARIOS', e: '', t: PD, g: '', h: '', i: '', m: '', n: 0, o: 0, p: 0, q: 0, r: 0, s: 0 };
-  let plantilla = m0 ? null : 'gasto';
+  let plantilla = m0 ? null : (pl0 || 'gasto');
+  if (!m0 && pl0) { m.d = PLANTILLAS[pl0].d; m.t = PLANTILLAS[pl0].t; if (e0) m.e = e0; }
   const html = () => {
     const P = plantilla && PLANTILLAS[plantilla];
     const isTC = P && P.pre;
@@ -435,7 +446,7 @@ function movForm(m0) {
     m.o = numv('#fo'); m.p = numv('#fp'); m.r = numv('#fr'); m.qManual = v('#fq') && v('#fq').value !== '' ? numv('#fq') : null;
   };
   const mount = (el) => {
-    $$('[data-pl]', el).forEach((b) => (b.onclick = () => { read(el); plantilla = b.dataset.pl; const P = PLANTILLAS[plantilla]; m.d = P.d; m.t = P.t; m.e = ''; m.g = ''; rerender(); }));
+    $$('[data-pl]', el).forEach((b) => (b.onclick = () => { if (b.dataset.pl === 'activo') return compraActivoForm(); read(el); plantilla = b.dataset.pl; const P = PLANTILLAS[plantilla]; m.d = P.d; m.t = P.t; m.e = ''; m.g = ''; rerender(); }));
     $$('[data-e]', el).forEach((b) => (b.onclick = () => { read(el); m.e = b.dataset.e; rerender(); }));
     $$('[data-g]', el).forEach((b) => (b.onclick = () => { read(el); m.g = b.dataset.g; rerender(); }));
     $$('#ft [data-t]', el).forEach((b) => (b.onclick = () => { read(el); m.t = b.dataset.t; if (plantilla === 'prestamo') { m.e = ''; m.g = ''; } rerender(); }));
@@ -461,6 +472,8 @@ function movForm(m0) {
       ensureTercero(m);
       const ix = S.movs.findIndex((x) => x.id === m.id);
       if (ix >= 0) S.movs[ix] = m; else S.movs.push(m);
+      const fa = (S.activos || []).find((x) => x.movId === m.id);
+      if (fa) { if (m.d !== PPE_GRUPO || m.t === CART) delete fa.movId; else { fa.costo = m.n; fa.fecha = m.f; } }
       save(); closeSheet(); render(); toast(m0 ? 'Cambios guardados' : 'Movimiento registrado');
     };
     const fn = $('#fn', el); if (!m0) setTimeout(() => fn.focus(), 250);
@@ -1057,7 +1070,7 @@ function renderAnticipos() {
       <p class="hint" style="margin:-4px 0 8px">Es un activo: te deben el trabajo hasta que lo recibas.</p><div class="panel">${list(an.entregados, 'mv') || '<div class="empty">Ningún anticipo pendiente</div>'}</div></section>
      <button class="btn block" id="newant">Registrar anticipo</button>`;
   bindBack();
-  $('#newant').onclick = () => { movForm(); setTimeout(() => { const b = $('[data-pl="anticipo"]'); if (b) b.click(); }, 50); };
+  $('#newant').onclick = () => movForm(null, 'anticipo');
   $$('[data-ant]').forEach((b) => (b.onclick = () => {
     const x = [...an.recibidos, ...an.entregados].find((y) => y.id === b.dataset.ant);
     openSheet(`<h3>${esc(x.n)}</h3><p class="sub">Saldo del anticipo: <b class="num">${money(x.saldo)}</b>. Para cruzarlo, abre su cuenta por ${an.recibidos.includes(x) ? 'cobrar' : 'pagar'} y toca "Cruzar con anticipo".</p><div class="panel" style="padding:0">${x.movs.map(movRow).join('')}</div>`, (el) => $$('[data-mov]', el).forEach((y) => (y.onclick = () => movDetail(y.dataset.mov))));
@@ -1091,7 +1104,7 @@ function renderBG() {
       <tr class="tot"><td>Total patrimonio</td><td class="num">${money(a.patrimonio)}</td><td class="num muted">${money(b.patrimonio)}</td></tr>
       <tr class="tot"><td>Pasivo + patrimonio</td><td class="num">${money(a.P + a.patrimonio)}</td><td class="num muted">${money(b.P + b.patrimonio)}</td></tr>
     </table></div></section>
-    ${a.ppe.length ? `<section class="sec"><div class="sec-h"><h2>Propiedad, planta y equipo</h2><button class="link" data-inf-go="par_activos">Administrar</button></div><div class="panel pad"><table class="pl">${a.ppe.map((x) => `<tr><td>${esc(x.nombre)}</td><td class="num">${money(x.costo - x.dep)}</td></tr><tr class="sub"><td>Costo ${money(x.costo)} · depreciación ${money(x.dep)}</td><td></td></tr>`).join('')}</table></div></section>` : ''}
+    ${a.ppe.length ? `<section class="sec"><div class="sec-h"><h2>Propiedad, planta y equipo</h2><button class="link" data-inf-go="par_activos">Administrar</button></div><div class="panel pad"><table class="pl">${a.ppe.map((x) => `<tr><td>${esc(x.nombre)}</td><td class="num">${money(x.costo - x.dep)}</td></tr><tr class="sub"><td>Costo ${money(x.costo)} · ${x.pendiente ? '<b style="color:var(--out)">sin vida útil: completa la ficha</b>' : 'depreciación ' + money(x.dep)}</td><td></td></tr>`).join('')}</table></div></section>` : ''}
     <p class="hint">"Patrimonio inicial y otros ajustes" es la diferencia entre lo que tienes y lo que debes que no viene de los resultados registrados en la app (saldos iniciales y años sin cerrar).</p>`;
   bindBack();
   $$('[data-inf-go]').forEach((x) => (x.onclick = () => { informe = x.dataset.infGo; render(); }));
@@ -1240,32 +1253,135 @@ function medioForm(a0) {
   draw();
 }
 
+
+// ---------- COMPRA DE ACTIVOS EN UN SOLO PASO ----------
+// El movimiento de compra (grupo de clase Activo) es el activo; para propiedad, planta y equipo
+// se crea además la ficha con vida útil y valor residual, enlazada al movimiento.
+const VIDA = { 'EQUIPO CELULAR': 3, MOTOCICLETA: 5 };
+function compraActivoForm() {
+  const gruposActivo = S.params.grupos.filter((g) => g.clase === 'activo' && g.activo !== false);
+  const c = { d: PPE_GRUPO, e: conceptosDe(PPE_GRUPO)[0] || 'EQUIPO CELULAR', nombre: '', valor: 0, fecha: today(), pago: 'contado', medio: '', h: '', i: '', cuota: 0, medioCuota: '', anios: 3, residual: 0, desc: '' };
+  c.anios = VIDA[c.e] || 5;
+  const n = (v) => +String(v || '').replace(/\D/g, '') || 0;
+  const html = () => {
+    const ppe = c.d === PPE_GRUPO, meses = Math.max(1, Math.round(c.anios * 12));
+    const depMes = c.valor > c.residual ? (c.valor - c.residual) / meses : 0;
+    const medios = [...banks(), ...cards()];
+    return `<h3>Nuevo activo</h3><p class="sub">Compras que quedan en tu balance como activo, no como gasto.</p>
+    <div class="chips" style="margin-bottom:16px">${Object.entries(PLANTILLAS).map(([k, v]) => `<button type="button" class="chip ${k === 'activo' ? 'on' : ''}" data-pl="${k}">${v.label}</button>`).join('')}</div>
+    <label class="f"><span>Grupo (clase Activo)</span><div class="chips">${gruposActivo.map((g) => `<button type="button" class="chip ${c.d === g.id ? 'on' : ''}" data-gr="${esc(g.id)}">${esc(g.id === PPE_GRUPO ? 'Propiedad, planta y equipo' : g.id === 'PRESTAMOS' ? 'Préstamo a un tercero' : g.id)}</button>`).join('')}<button type="button" class="chip" data-gr="__ant">Anticipo a proveedor</button></div></label>
+    <label class="f"><span>${ppe ? 'Tipo de activo' : 'Concepto'}</span><div class="chips">${conceptosDe(c.d).map((x) => `<button type="button" class="chip ${c.e === x ? 'on' : ''}" data-ce="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="hint">Este grupo no tiene conceptos. Agrégalos en Ajustes → Parámetros.</span>'}</div></label>
+    ${ppe ? `<label class="f"><span>Nombre del activo</span><input id="cn" value="${esc(c.nombre)}" placeholder="${c.e === 'MOTOCICLETA' ? 'Ej. Moto Yamaha FZ' : 'Ej. iPhone 15'}"></label>` : ''}
+    <label class="f"><span>${ppe ? 'Costo total del activo' : 'Valor'}</span><input id="cv" class="money num" inputmode="numeric" value="${c.valor || ''}" placeholder="$0"></label>
+    <label class="f"><span>Fecha de compra</span><input type="date" id="cf" value="${c.fecha}"></label>
+    <label class="f"><span>¿Cómo lo pagaste?</span><div class="seg" id="cp">
+      <button type="button" data-p="contado" class="${c.pago === 'contado' ? 'on' : ''}">De contado</button>
+      <button type="button" data-p="credito" class="${c.pago === 'credito' ? 'on' : ''}">A crédito o cuotas</button>
+      ${ppe ? `<button type="button" data-p="propio" class="${c.pago === 'propio' ? 'on' : ''}">Ya era mío</button>` : ''}</div>
+      <div class="hint">${c.pago === 'contado' ? 'Sale hoy de la cuenta o tarjeta que elijas.' : c.pago === 'credito' ? 'Queda la deuda en cuentas por pagar con el vendedor o financiador. Las cuotas las pagas desde ahí.' : 'Lo tenías antes de usar la app: entra al balance a su valor de hoy sin mover dinero.'}</div></label>
+    ${c.pago === 'contado' ? `<label class="f"><span>Pagado con</span><div class="chips">${medios.map((a) => `<button type="button" class="chip ${c.medio === a.name ? 'on' : ''}" data-md="${esc(a.name)}">${esc(a.name)}</button>`).join('')}</div></label>` : ''}
+    ${c.pago !== 'propio' ? `<label class="f"><span>${c.pago === 'credito' ? 'Vendedor o financiador' : 'Vendedor (opcional)'}</span><button type="button" class="tpick" id="ct">${c.i ? `<b>${esc(c.i)}</b>` : '<span>Elegir del maestro</span>'}<span>›</span></button></label>` : ''}
+    ${c.pago === 'credito' ? `<div class="two"><label class="f"><span>Cuota inicial pagada</span><input id="cc" class="num" inputmode="numeric" value="${c.cuota || ''}" placeholder="0"></label><label class="f"><span>Queda debiendo</span><input id="cdeb" class="num" readonly value="${money(Math.max(0, c.valor - c.cuota))}" style="background:var(--fog)"></label></div>
+      <label class="f"><span>Cuota inicial pagada con (si pagaste cuota inicial)</span><div class="chips">${medios.map((a) => `<button type="button" class="chip ${c.medioCuota === a.name ? 'on' : ''}" data-mc="${esc(a.name)}">${esc(a.name)}</button>`).join('')}</div></label>` : ''}
+    ${ppe ? `<div class="two"><label class="f"><span>Vida útil (años)</span><input id="ca" class="num" inputmode="decimal" value="${c.anios}"></label><label class="f"><span>Valor residual</span><input id="cr" class="num" inputmode="numeric" value="${c.residual || ''}" placeholder="0"></label></div>
+      <div class="verdict good" id="cdep" style="margin-top:-4px">${depMes ? `Depreciación: <b>${money(depMes)}</b> al mes durante ${meses} meses. Va al estado de resultados como gasto y se resta del activo en el balance.` : 'Escribe el costo para ver la depreciación mensual.'}</div>` : ''}
+    <label class="f"><span>Descripción (opcional)</span><input id="cd" value="${esc(c.desc)}"></label>
+    <div class="actions"><button class="btn ghost" id="cx">Cancelar</button><button class="btn" id="cs">Registrar compra</button></div>`;
+  };
+  const read = (el) => {
+    if ($('#cn', el)) c.nombre = $('#cn', el).value.trim();
+    c.valor = n($('#cv', el).value); c.fecha = $('#cf', el).value; c.desc = $('#cd', el).value.trim();
+    if ($('#cc', el)) c.cuota = n($('#cc', el).value);
+    if ($('#ca', el)) c.anios = parseFloat(String($('#ca', el).value).replace(',', '.')) || 0;
+    if ($('#cr', el)) c.residual = n($('#cr', el).value);
+  };
+  const mount = (el) => {
+    const re = () => openSheet(html(), mount);
+    $$('[data-pl]', el).forEach((b) => (b.onclick = () => { if (b.dataset.pl !== 'activo') movForm(null, b.dataset.pl); }));
+    $$('[data-gr]', el).forEach((b) => (b.onclick = () => {
+      const g = b.dataset.gr;
+      if (g === '__ant') return movForm(null, 'anticipo', ANT_ENT);
+      if (g === 'PRESTAMOS') return movForm(null, 'prestamo');
+      read(el); c.d = g; c.e = conceptosDe(g)[0] || ''; if (g !== PPE_GRUPO && c.pago === 'propio') c.pago = 'contado'; re();
+    }));
+    $$('[data-ce]', el).forEach((b) => (b.onclick = () => { read(el); c.e = b.dataset.ce; c.anios = VIDA[c.e] || c.anios; re(); }));
+    $$('#cp [data-p]', el).forEach((b) => (b.onclick = () => { read(el); c.pago = b.dataset.p; re(); }));
+    $$('[data-md]', el).forEach((b) => (b.onclick = () => { read(el); c.medio = b.dataset.md; re(); }));
+    $$('[data-mc]', el).forEach((b) => (b.onclick = () => { read(el); c.medioCuota = b.dataset.mc; re(); }));
+    // Actualiza cálculos en el sitio, sin redibujar (no se pierde lo que estás escribiendo)
+    const upd = () => {
+      read(el);
+      const meses = Math.max(1, Math.round(c.anios * 12)), dm = c.valor > c.residual ? (c.valor - c.residual) / meses : 0;
+      const dep = $('#cdep', el); if (dep) dep.innerHTML = dm ? `Depreciación: <b>${money(dm)}</b> al mes durante ${meses} meses. Va al estado de resultados como gasto y se resta del activo en el balance.` : 'Escribe el costo para ver la depreciación mensual.';
+      const deb = $('#cdeb', el); if (deb) deb.value = money(Math.max(0, c.valor - c.cuota));
+    };
+    ['#cv', '#cc', '#ca', '#cr'].forEach((id) => { const x = $(id, el); if (x) x.oninput = upd; });
+    if ($('#ct', el)) $('#ct', el).onclick = () => { read(el); pickTercero(c.h, (t) => { c.h = t ? t.id : ''; c.i = t ? t.n : ''; re(); }, { tipo: 'Proveedor' }); };
+    $('#cx', el).onclick = closeSheet;
+    $('#cs', el).onclick = () => {
+      read(el);
+      const ppe = c.d === PPE_GRUPO;
+      if (!c.e) return toast('Elige el tipo de activo');
+      if (ppe && !c.nombre) return toast('Escribe el nombre del activo');
+      if (!c.valor) return toast('Escribe el costo');
+      if (isClosed(c.fecha)) return toast(`El año ${c.fecha.slice(0, 4)} está cerrado`);
+      if (c.pago === 'contado' && !c.medio) return toast('Elige con qué lo pagaste');
+      if (c.pago === 'credito' && !c.h) return toast('Elige el vendedor o financiador: ahí queda la deuda');
+      if (c.pago === 'credito' && c.cuota >= c.valor) return toast('La cuota inicial debe ser menor que el costo; si lo pagaste todo, es de contado');
+      if (c.pago === 'credito' && c.cuota && !c.medioCuota) return toast('Elige con qué pagaste la cuota inicial');
+      if (ppe && (c.anios <= 0)) return toast('Escribe la vida útil en años');
+      if (ppe && c.residual >= c.valor) return toast('El valor residual debe ser menor que el costo');
+      let movId = null;
+      if (c.pago !== 'propio') {
+        const m = { id: uid(), f: c.fecha, d: c.d, e: c.e, t: c.pago === 'contado' ? PD : CAUS, g: c.pago === 'contado' ? c.medio : '', h: c.h, i: c.i, m: (c.nombre || c.e) + (c.desc ? ' · ' + c.desc : ''), n: c.valor, o: 0, p: 0, r: 0 };
+        m.q = calcGMF(m); m.s = totalOf(m); S.movs.push(m); movId = m.id;
+        if (c.pago === 'credito' && c.cuota) {
+          const ci = { id: uid(), f: c.fecha, d: c.d, e: c.e, t: CART, g: c.medioCuota, h: c.h, i: c.i, m: 'Cuota inicial ' + (c.nombre || c.e), n: c.cuota, o: 0, p: 0, r: 0 };
+          ci.q = calcGMF(ci); ci.s = totalOf(ci); S.movs.push(ci);
+        }
+      }
+      if (ppe) S.activos.push({ id: uid(), nombre: c.nombre, concepto: c.e, fecha: c.fecha, costo: c.valor, vidaMeses: Math.max(1, Math.round(c.anios * 12)), residual: c.residual, ...(movId ? { movId } : {}) });
+      save(); closeSheet(); render();
+      toast(ppe ? `${c.nombre} quedó en tu balance · depreciación ${money((c.valor - c.residual) / Math.max(1, Math.round(c.anios * 12)))} al mes` : 'Activo registrado');
+    };
+    setTimeout(() => { const f = $('#cn', el) || $('#cv', el); if (f && !f.value) f.focus(); }, 250);
+  };
+  openSheet(html(), mount);
+}
+
 // ---------- PARÁMETROS: ACTIVOS FIJOS (propiedad, planta y equipo) ----------
 function renderParActivos() {
   const h = S.settings.hasta;
+  const pend = comprasSinFicha(S.movs, S.activos);
   $('#app').innerHTML = back('Activos fijos', 'Depreciación en línea recta', '<button class="btn sm" id="aadd">Nuevo</button>') +
+    (pend.length ? `<section class="sec"><div class="verdict bad">Tienes ${pend.length} compra${pend.length === 1 ? '' : 's'} de propiedad, planta y equipo sin vida útil. Ya están en el balance al costo, pero no se deprecian hasta que completes la ficha.</div>
+      <div class="panel">${pend.map((m) => `<div class="row"><div class="dot cz">${esc(initials(m.m || m.e))}</div><div class="t"><b>${esc(m.m || m.e)}</b><span class="num">${fdate(m.f, true)} · ${money(m.n)} · ${m.t === CAUS ? 'a crédito' : 'de contado'}</span></div><button class="btn sm soft" data-comp="${m.id}">Completar</button></div>`).join('')}</div></section>` : '') +
     (S.activos.length ? `<div class="panel">${S.activos.map((a) => { const d = depreciacion(a, h); return `<button class="row" data-a="${a.id}"><div class="dot mv">${esc(initials(a.nombre))}</div><div class="t"><b>${esc(a.nombre)}</b><span class="num">Costo ${money(a.costo)} · ${Math.round(a.vidaMeses / 12 * 10) / 10} años · ${money((a.costo - (a.residual || 0)) / a.vidaMeses)}/mes</span></div><div style="text-align:right"><div class="v num">${money(a.costo - d)}</div><div class="hint num" style="margin:0">dep. ${money(d)}</div></div></button>`; }).join('')}</div>`
-      : `<div class="panel"><div class="empty"><b>Registra tu celular o tu moto</b>Con el costo, la fecha y la vida útil, la app calcula la depreciación de cada mes y la lleva al estado de resultados y al balance.</div></div>`) +
+      : pend.length ? '' : `<div class="panel"><div class="empty"><b>Registra tu celular o tu moto</b>Con el costo, la fecha y la vida útil, la app calcula la depreciación de cada mes y la lleva al estado de resultados y al balance.</div></div>`) +
     `<p class="hint">Los mantenimientos de rutina (aceite, llantas, balineras) son gasto en Servicios generales. Solo una mejora que alargue la vida útil se suma al costo del activo.</p>`;
   $('#bk').onclick = () => { informe = 'ajustes'; render(); };
-  $('#aadd').onclick = () => activoForm(null);
+  $('#aadd').onclick = () => compraActivoForm();
   $$('[data-a]').forEach((b) => (b.onclick = () => activoForm(S.activos.find((a) => a.id === b.dataset.a))));
+  $$('[data-comp]').forEach((b) => (b.onclick = () => { const m = S.movs.find((x) => x.id === b.dataset.comp); activoForm(null, { movId: m.id, nombre: m.m || m.e, costo: m.n, fecha: m.f, concepto: m.e }); }));
 }
-function activoForm(a0) {
-  const a = a0 ? { ...a0 } : { id: uid(), nombre: '', concepto: 'EQUIPO CELULAR', fecha: today(), costo: 0, vidaMeses: 36, residual: 0, financiado: 0, acreedor: '', acreedorN: '' };
+function activoForm(a0, pre) {
+  const a = a0 ? { ...a0 } : { id: uid(), nombre: '', concepto: 'EQUIPO CELULAR', fecha: today(), costo: 0, vidaMeses: 36, residual: 0, financiado: 0, acreedor: '', acreedorN: '', ...(pre || {}) };
+  if (pre && !a0) a.vidaMeses = (VIDA[a.concepto] || 5) * 12;
+  const linked = !!a.movId;
   const draw = () => openSheet(`<h3>${a0 ? esc(a.nombre) : 'Nuevo activo fijo'}</h3><p class="sub">NIIF para Pymes, sección 17: se registra al costo y se deprecia durante su vida útil.</p>
     <label class="f"><span>Nombre</span><input id="an" value="${esc(a.nombre)}" placeholder="Ej. iPhone 13 Pro"></label>
     <label class="f"><span>Tipo</span><div class="seg" id="ac">${['EQUIPO CELULAR', 'MOTOCICLETA', 'OTRO'].map((x) => `<button data-v="${x}" class="${a.concepto === x ? 'on' : ''}">${x === 'EQUIPO CELULAR' ? 'Celular' : x === 'MOTOCICLETA' ? 'Moto' : 'Otro'}</button>`).join('')}</div></label>
-    <div class="two"><label class="f"><span>Fecha de compra</span><input type="date" id="af" value="${a.fecha}"></label><label class="f"><span>Costo total</span><input id="aco" class="num" inputmode="numeric" value="${a.costo || ''}"></label></div>
+    <div class="two"><label class="f"><span>Fecha de compra</span><input type="date" id="af" value="${a.fecha}" ${linked ? 'readonly' : ''}></label><label class="f"><span>Costo total</span><input id="aco" class="num" inputmode="numeric" value="${a.costo || ''}" ${linked ? 'readonly' : ''}></label></div>
+    ${linked ? '<p class="hint" style="margin-top:-8px">Enlazado a su movimiento de compra: el costo y la fecha se cambian editando ese movimiento.</p>' : ''}
     <div class="two"><label class="f"><span>Vida útil (años)</span><input id="av" class="num" inputmode="decimal" value="${a.vidaMeses / 12}"></label><label class="f"><span>Valor residual</span><input id="ar" class="num" inputmode="numeric" value="${a.residual || ''}" placeholder="0"></label></div>
-    <details class="more" ${a.financiado ? 'open' : ''}><summary>Comprado a cuotas</summary>
+    ${linked ? '' : `<details class="more" ${a.financiado ? 'open' : ''}><summary>Comprado a cuotas (sin movimiento de compra)</summary>
       <label class="f"><span>Valor financiado (lo que quedó debiendo)</span><input id="afi" class="num" inputmode="numeric" value="${a.financiado || ''}"></label>
       <label class="f"><span>Acreedor</span><button type="button" class="tpick" id="aac">${a.acreedorN ? `<b>${esc(a.acreedorN)}</b>` : '<span>Elegir del maestro</span>'}<span>›</span></button></label>
-      <p class="hint">Registra cada cuota en el grupo PASIVOS, concepto CUOTA EQUIPO FINANCIADO, con este acreedor. Así baja la deuda sin contar como gasto.</p></details>
+      <p class="hint">Registra cada cuota en el grupo PASIVOS, concepto CUOTA EQUIPO FINANCIADO, con este acreedor. Así baja la deuda sin contar como gasto.</p></details>`}
     <div class="actions">${a0 ? '<button class="btn danger" id="adel">Eliminar</button>' : '<button class="btn ghost" id="ax">Cancelar</button>'}<button class="btn" id="as">Guardar</button></div>`, (el) => {
-    const keep = () => { const n = (id) => +String($(id, el).value).replace(/[^\d]/g, '') || 0; a.nombre = $('#an', el).value.trim(); a.fecha = $('#af', el).value; a.costo = n('#aco'); a.vidaMeses = Math.max(1, Math.round((parseFloat(String($('#av', el).value).replace(',', '.')) || 0) * 12)); a.residual = n('#ar'); a.financiado = n('#afi'); };
+    const keep = () => { const n = (id) => +String($(id, el).value).replace(/[^\d]/g, '') || 0; a.nombre = $('#an', el).value.trim(); a.fecha = $('#af', el).value; a.costo = n('#aco'); a.vidaMeses = Math.max(1, Math.round((parseFloat(String($('#av', el).value).replace(',', '.')) || 0) * 12)); a.residual = n('#ar'); a.financiado = $('#afi', el) ? n('#afi') : 0; };
     $$('#ac [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.concepto = b.dataset.v; draw(); }));
-    $('#aac', el).onclick = () => { keep(); pickTercero(a.acreedor, (t) => { a.acreedor = t ? t.id : ''; a.acreedorN = t ? t.n : ''; draw(); }, { tipo: 'Proveedor' }); };
+    if ($('#aac', el)) $('#aac', el).onclick = () => { keep(); pickTercero(a.acreedor, (t) => { a.acreedor = t ? t.id : ''; a.acreedorN = t ? t.n : ''; draw(); }, { tipo: 'Proveedor' }); };
     if ($('#ax', el)) $('#ax', el).onclick = closeSheet;
     if ($('#adel', el)) $('#adel', el).onclick = () => { if (!confirm(`¿Eliminar ${a0.nombre}? Se quita del balance y su depreciación del P&G.`)) return; S.activos = S.activos.filter((x) => x !== a0); save(); closeSheet(); render(); };
     $('#as', el).onclick = () => {
@@ -1325,6 +1441,7 @@ function huella(D) {
 }
 function aplicarOps(D, ops) {
   const log = [];
+  setParams(D.params);
   const grp = (id) => D.params.grupos.find((g) => g.id === id);
   for (const o of ops) {
     if (o.op === 'grupo') {
@@ -1346,8 +1463,20 @@ function aplicarOps(D, ops) {
       log.push(`${o.concepto}: ${o.de} → ${o.a} (${n} movimientos)`);
     } else if (o.op === 'quitarConcepto') {
       const g = grp(o.grupo); if (g && !D.movs.some((m) => m.d === o.grupo && m.e === o.concepto)) g.conceptos = g.conceptos.filter((c) => c.n !== o.concepto);
+    } else if (o.op === 'cuadrar') {
+      // Lleva los saldos de un tercero al valor indicado con ajustes que solo mueven cartera/anticipos
+      const corte = o.fecha || today();
+      const c = cartera(D.movs, D.terceros, corte), an = anticipos(D.movs, D.terceros, corte);
+      const cur = (arr) => (arr.find((x) => x.id === o.h) || { saldo: 0 });
+      const nom = o.n || (D.terceros.find((t) => t.id === o.h) || {}).n || o.h;
+      const add = (d, e, s2, txt) => { D.movs.push({ id: 'aj-' + uid(), f: corte, d, e, t: AJUSTE, g: '', h: o.h, i: nom, m: o.motivo || txt, n: s2, o: 0, p: 0, q: 0, r: 0, s: s2 }); };
+      if (o.cxc != null) { const x = cur(c.cxc), dif = x.saldo - o.cxc; if (Math.abs(dif) > 0.5) { add(x.prestamo ? 'PRESTAMOS' : 'INGRESO', 'AJUSTE DE CARTERA', dif, 'AJUSTE DE SALDO POR COBRAR'); log.push(`${nom}: por cobrar ${money(x.saldo)} → ${money(o.cxc)}`); } else log.push(`✓ ${nom}: por cobrar ya estaba en ${money(o.cxc)}`); }
+      if (o.cxp != null) { const x = cur(c.cxp), dif = x.saldo - o.cxp; if (Math.abs(dif) > 0.5) { add('GASTOS_VARIOS', 'AJUSTE DE CARTERA', dif, 'AJUSTE DE SALDO POR PAGAR'); log.push(`${nom}: por pagar ${money(x.saldo)} → ${money(o.cxp)}`); } else log.push(`✓ ${nom}: por pagar ya estaba en ${money(o.cxp)}`); }
+      if (o.anticipoRec != null) { const x = cur(an.recibidos), dif = x.saldo - o.anticipoRec; if (Math.abs(dif) > 0.5) { add('SERVICIOS_GENERALES', ANT_REC, dif, 'AJUSTE DE ANTICIPO RECIBIDO'); log.push(`${nom}: anticipo recibido ${money(x.saldo)} → ${money(o.anticipoRec)}`); } else log.push(`✓ ${nom}: anticipo recibido ya estaba en ${money(o.anticipoRec)}`); }
+      if (o.anticipoEnt != null) { const x = cur(an.entregados), dif = x.saldo - o.anticipoEnt; if (Math.abs(dif) > 0.5) { add('SERVICIOS_GENERALES', ANT_ENT, dif, 'AJUSTE DE ANTICIPO ENTREGADO'); log.push(`${nom}: anticipo entregado ${money(x.saldo)} → ${money(o.anticipoEnt)}`); } }
     } else if (o.op === 'set') {
       const m = D.movs.find((x) => x.id === o.id);
+      if (m && Object.entries(o.set).every(([k, v]) => m[k] === v)) { log.push(`✓ Ya estaba: ${o.motivo || o.id}`); continue; }
       if (!m || Object.entries(o.match || {}).some(([k, v]) => (typeof v === 'number' ? Math.abs((+m[k] || 0) - v) > 0.5 : m[k] !== v))) { log.push(`⚠ Omitido ${o.id}: el registro ya no coincide`); continue; }
       Object.assign(m, o.set); log.push(o.motivo || `Registro ${o.id} actualizado`);
     } else if (o.op === 'add') {
@@ -1355,6 +1484,7 @@ function aplicarOps(D, ops) {
       D.movs.push({ ...o.mov }); log.push(o.motivo || `Registro agregado ${o.mov.id}`);
     }
   }
+  setParams(S.params);
   return log;
 }
 function paqueteSheet(pq) {
@@ -1365,16 +1495,19 @@ function paqueteSheet(pq) {
   const after = huella(D);
   const diffs = Object.keys(before).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   setParams(D.params);
-  const c0 = cartera(S.movs, S.terceros), c1 = cartera(D.movs, D.terceros), an = anticipos(D.movs, D.terceros);
+  const corte = pq.corte || '9999-12-31';
+  const c1 = cartera(D.movs, D.terceros, corte), an = anticipos(D.movs, D.terceros, corte);
   setParams(S.params);
+  const c0 = cartera(S.movs, S.terceros, corte), an0 = anticipos(S.movs, S.terceros, corte);
+  const antRows = [...new Set([...an0.recibidos, ...an.recibidos].map((x) => x.id))].map((id) => { const a0 = an0.recibidos.find((x) => x.id === id), a1 = an.recibidos.find((x) => x.id === id); return { n: (a1 || a0).n, v0: a0 ? a0.saldo : 0, v1: a1 ? a1.saldo : 0 }; }).filter((x) => Math.round(x.v0) !== Math.round(x.v1) || x.v1);
   const saldo = (arr, id) => Math.round((arr.find((x) => x.id === id) || { saldo: 0 }).saldo);
   const tocados = [...new Set([...c0.cxc, ...c0.cxp, ...c1.cxc, ...c1.cxp].map((x) => x.id))].filter((id) => saldo(c0.cxc, id) !== saldo(c1.cxc, id) || saldo(c0.cxp, id) !== saldo(c1.cxp, id));
   const nombre = (id) => ([...c0.cxc, ...c0.cxp, ...c1.cxc, ...c1.cxp].find((x) => x.id === id) || {}).n || id;
   openSheet(`<h3>${esc(pq.titulo || 'Archivo de cambios')}</h3><p class="sub">${log.length} cambios. Revisa antes de aplicar.</p>
     <div class="verdict ${diffs.length ? 'bad' : 'good'}">${diffs.length ? `<b>No se puede aplicar:</b> cambiaría los saldos o el P&G en ${diffs.join(', ')}.` : '<b>Verificado:</b> los saldos de bancos y tarjetas y el P&G de todos los meses quedan idénticos.'}</div>
-    <div class="sec-h"><h2>Saldos de cartera que cambian</h2></div>
+    <div class="sec-h"><h2>Saldos de cartera que cambian${pq.corte ? ` (al ${fdate(pq.corte, true)})` : ''}</h2></div>
     <div class="panel" style="padding:4px 12px;margin-bottom:12px"><table class="pl">${tocados.map((id) => `<tr><td>${esc(nombre(id))}</td><td class="num muted">${money(saldo(c0.cxc, id) - saldo(c0.cxp, id))}</td><td class="num">${money(saldo(c1.cxc, id) - saldo(c1.cxp, id))}</td></tr>`).join('')}
-      ${an.recibidos.map((x) => `<tr><td>${esc(x.n)} · anticipo recibido (le debes)</td><td class="num muted">$0</td><td class="num">${money(x.saldo)}</td></tr>`).join('')}</table>
+      ${antRows.map((x) => `<tr><td>${esc(x.n)} · anticipo recibido (le debes)</td><td class="num muted">${money(x.v0)}</td><td class="num">${money(x.v1)}</td></tr>`).join('')}</table>
       <p class="hint">Positivo: te deben. Negativo: tú debes. Gris: antes.</p></div>
     <details class="more"><summary>Ver los ${log.length} cambios</summary><div style="font-size:.85rem;color:var(--ink-2)">${log.map((l) => `<div style="padding:4px 0;border-bottom:1px solid var(--line)">${esc(l)}</div>`).join('')}</div></details>
     <div class="actions"><button class="btn ghost" id="px">Cancelar</button><button class="btn" id="pok" ${diffs.length ? 'disabled' : ''}>Aplicar cambios</button></div>`, (el) => {

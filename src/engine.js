@@ -190,6 +190,12 @@ export function depreciacion(a, hasta) {
   return Math.min(base, (base / n) * mesesUso(a.fecha, hasta));
 }
 
+// Compras de propiedad, planta y equipo: el movimiento de compra ES el activo. La ficha guarda vida útil y residual.
+export const PPE_GRUPO = 'PROPIEDAD_PLANTA_EQUIPO';
+export function comprasSinFicha(movs, activos = []) {
+  const linked = new Set(activos.map((a) => a.movId).filter(Boolean));
+  return movs.filter((m) => U(m.d) === PPE_GRUPO && (U(m.t) === PD || U(m.t) === CAUS) && !linked.has(m.id));
+}
 // Estado de situación financiera (Activo = Pasivo + Patrimonio) a una fecha de corte
 export function situacion({ movs, accounts, terceros, activos = [], cierres = {} }, hasta) {
   const bal = balances(movs, accounts.filter((a) => a.type !== 'anticipo'), '0000-01-01', hasta);
@@ -200,15 +206,18 @@ export function situacion({ movs, accounts, terceros, activos = [], cierres = {}
   const neg = (arr) => arr.filter((x) => x.saldo < 0).reduce((a, x) => a - x.saldo, 0);
   const prestamos = c.cxc.reduce((a, x) => a + Math.max(0, Math.min(x.saldo, x.prestamo)), 0);
   const cxcTot = pos(c.cxc), clientes = cxcTot - prestamos;
-  const ppe = activos.filter((a) => a.fecha <= hasta).map((a) => ({ nombre: a.nombre, costo: +a.costo || 0, dep: depreciacion(a, hasta) }));
+  // PPE: fichas de activos fijos + compras registradas en el grupo PPE que aún no tienen ficha (sin depreciación hasta completarlas)
+  const ppe = activos.filter((a) => a.fecha <= hasta).map((a) => ({ id: a.id, nombre: a.nombre, costo: +a.costo || 0, dep: depreciacion(a, hasta) }));
+  for (const m of comprasSinFicha(movs, activos)) if (m.f <= hasta) ppe.push({ movId: m.id, nombre: m.m || m.e, costo: +m.s || 0, dep: 0, pendiente: true });
+  const otros = movs.filter((m) => m.f <= hasta && (U(m.t) === PD || U(m.t) === CAUS) && claseDe(m) === 'activo' && !isAnticipo(m) && !['PRESTAMOS', PPE_GRUPO].includes(U(m.d))).reduce((s2, m) => s2 + (+m.s || 0), 0);
   const ppeNeto = ppe.reduce((s, a) => s + a.costo - a.dep, 0);
-  const financiado = activos.filter((a) => a.fecha <= hasta && +a.financiado > 0).map((a) => {
+  const financiado = activos.filter((a) => a.fecha <= hasta && +a.financiado > 0 && !a.movId).map((a) => {
     const pagos = movs.filter((m) => m.f <= hasta && m.f >= a.fecha && U(m.e) === 'CUOTA EQUIPO FINANCIADO' && (U(m.t) === PD || U(m.t) === CART) && (!a.acreedor || m.h === a.acreedor)).reduce((s, m) => s + (+m.s || 0) - (+m.q || 0), 0);
     return { nombre: a.nombre, saldo: Math.max(0, (+a.financiado || 0) - pagos) };
   });
   const activo = {
     corriente: [['Efectivo y equivalentes', efectivo], ['Cuentas por cobrar a clientes', clientes], ['Préstamos por cobrar', prestamos], ['Anticipos entregados', pos(an.entregados)], ['Saldos a favor con proveedores', neg(c.cxp)]],
-    noCorriente: [['Propiedad, planta y equipo (costo)', ppe.reduce((s, a) => s + a.costo, 0)], ['Depreciación acumulada', -ppe.reduce((s, a) => s + a.dep, 0)]],
+    noCorriente: [['Propiedad, planta y equipo (costo)', ppe.reduce((s, a) => s + a.costo, 0)], ['Depreciación acumulada', -ppe.reduce((s, a) => s + a.dep, 0)], ['Otros activos', otros]],
   };
   const pasivo = {
     corriente: [['Tarjetas de crédito', tc.reduce((a, b) => a + (b.deuda || 0), 0)], ['Cuentas por pagar a proveedores', pos(c.cxp)], ['Anticipos recibidos de clientes', pos(an.recibidos)], ['Saldos a favor de clientes', neg(c.cxc)], ['Obligación por equipos financiados', financiado.reduce((s, x) => s + x.saldo, 0)]],
