@@ -24,14 +24,10 @@ jobs:
           if gh release view "v$V" >/dev/null 2>&1; then echo "nueva=no" >> $GITHUB_OUTPUT; echo "La versión $V ya está publicada; no se compila."; else echo "nueva=si" >> $GITHUB_OUTPUT; fi
         env: { GH_TOKEN: '${{ github.token }}' }
       - run: npm ci
-        if: steps.v.outputs.nueva == 'si'
       - run: npm run build
-        if: steps.v.outputs.nueva == 'si'
         env: { APP_REPO: '${{ github.repository }}' }
       - run: npx cap sync android
-        if: steps.v.outputs.nueva == 'si'
       - name: Llave de firma
-        if: steps.v.outputs.nueva == 'si'
         env: { KS: '${{ secrets.JYM_KEYSTORE_B64 }}', PW: '${{ secrets.JYM_KEYSTORE_PASSWORD }}' }
         run: |
           [ -n "$KS" ] || { echo "::error::Falta el secreto JYM_KEYSTORE_B64"; exit 1; }
@@ -46,7 +42,6 @@ jobs:
           printf '%s' "$C" | base64 -d > $RUNNER_TEMP/jym.jks || { echo "::error::JYM_KEYSTORE_B64 no es válido: pega de nuevo TODO el contenido de JYM_KEYSTORE_B64.txt"; exit 1; }
           keytool -list -keystore $RUNNER_TEMP/jym.jks -storepass "$PW" >/dev/null 2>&1 || { echo "::error::La contraseña JYM_KEYSTORE_PASSWORD no abre la llave. Pega el texto que está DENTRO de JYM_KEYSTORE_PASSWORD.txt"; exit 1; }
       - name: Compilar
-        if: steps.v.outputs.nueva == 'si'
         working-directory: android
         env:
           APP_VERSION_NAME: ${{ steps.v.outputs.name }}
