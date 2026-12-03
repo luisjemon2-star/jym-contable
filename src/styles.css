@@ -264,3 +264,22 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .pl.cmp td { white-space: nowrap; padding-left: 10px; }
 .pl.cmp td:first-child { padding-left: 0; white-space: normal; min-width: 120px; }
 .pl.cmp td:not(:first-child) { text-align: right; }
+
+/* Pantalla de bloqueo */
+.lockw { position: fixed; inset: 0; z-index: 100; background: var(--fog); display: grid; place-items: center; padding: calc(var(--safe-t) + 20px) 24px calc(var(--safe-b) + 20px); }
+.lk { width: 100%; max-width: 320px; text-align: center; }
+.lk h2 { font: 700 1.4rem var(--display); margin: 12px 0 4px; }
+.lk p { color: var(--ink-2); margin: 0 0 20px; min-height: 1.4em; }
+.lk .dots { display: flex; justify-content: center; gap: 14px; margin-bottom: 28px; }
+.lk .dots i { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--ink-3); }
+.lk .dots i.on { background: var(--cobalt); border-color: var(--cobalt); }
+.lk .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.lk .pad button { height: 64px; border-radius: 20px; border: 0; background: var(--paper); font: 600 1.5rem var(--display); color: var(--ink); display: grid; place-items: center; }
+.lk .pad button:active { background: var(--cobalt-soft); }
+.lk .pad svg { width: 28px; height: 28px; fill: none; stroke: var(--cobalt); stroke-width: 1.8; stroke-linecap: round; }
+/* Lectura NFC */
+.nfcw { position: relative; height: 150px; display: grid; place-items: center; margin: 10px 0 18px; }
+.nfcw svg { width: 70px; height: 70px; fill: none; stroke: var(--cobalt); stroke-width: 1.6; position: relative; }
+.nfcr { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 2px solid var(--cobalt); animation: nfc 1.6s ease-out infinite; }
+@keyframes nfc { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nfcr { animation: none; opacity: .4; } }

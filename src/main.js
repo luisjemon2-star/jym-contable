@@ -18,6 +18,9 @@ import {
   anticipos, depreciacion, situacion, pygComparativo, comprasSinFicha, PPE_GRUPO,
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
+import { parseAviso, esDuplicado } from './detect.js';
+import { registerPlugin } from '@capacitor/core';
+const Jym = registerPlugin('Jym');
 
 const VERSION = __APP_VERSION__;
 const REPO = __APP_REPO__;
@@ -76,7 +79,7 @@ function migrate() {
   if (!S) return;
   S.presupuesto = S.presupuesto || { items: [], ingresos: {}, reparto: [0.5, 0.3, 0.2] };
   S.settings.tema = S.settings.tema || 'auto';
-  S.activos = S.activos || []; S.cierres = S.cierres || {}; S.paquetes = S.paquetes || [];
+  S.activos = S.activos || []; S.cierres = S.cierres || {}; S.paquetes = S.paquetes || []; S.detectados = S.detectados || [];
   if (!S.params) {
     S.params = defaultParams(S.conceptos || {});
     for (const g of S.params.grupos) for (const m of S.movs) if (m.d === g.id && m.e && !g.conceptos.some((c) => c.n === m.e)) g.conceptos.push({ n: m.e, activo: true });
@@ -244,6 +247,7 @@ function renderHome() {
   $('#app').innerHTML = `
     <div class="top"><div><h1>Hola${S.settings.nombre ? ', ' + esc(S.settings.nombre) : ''}</h1><p>${fdate(today(), true)}</p></div>${rangeChip()}</div>
     <div id="updBanner"></div>
+    ${pendientes().length ? `<button class="banner" id="detBan" style="width:100%;border:0;text-align:left;background:var(--amber);color:#16203A"><p><b>${pendientes().length} movimiento${pendientes().length === 1 ? '' : 's'} por clasificar</b><br><span style="opacity:.8">Detectados en los avisos de tus bancos</span></p><span style="font-weight:700">Ver</span></button>` : ''}
     <section class="hero">
       <div class="lbl">Dinero disponible al ${fdate(hasta)}</div>
       <div class="big num"><small>COP</small>${money(liquido)}</div>
@@ -266,6 +270,7 @@ function renderHome() {
   bindRange(); bindCommon(); bindCharts($('#app'));
   $$('[data-acc]').forEach((b) => (b.onclick = () => accountSheet(b.dataset.acc)));
   $$('[data-inf-go]').forEach((b) => (b.onclick = () => { informe = b.dataset.infGo; go('mas'); }));
+  if ($('#detBan')) $('#detBan').onclick = bandejaSheet;
   showUpdateBanner();
 }
 function homePres() {
@@ -297,8 +302,12 @@ function accountSheet(name) {
       <span>Egresos</span><b class="num" style="color:var(--out)">${money(b.egr)}</b>
       <span>${b.type === 'tc' ? 'Saldo TC (disponible)' : 'Saldo'}</span><b class="num">${money(b.saldo)}</b>
       ${b.type === 'tc' ? `<span>Deuda TC</span><b class="num" style="color:var(--out)">${money(b.deuda)}</b><span>Corte / pago</span><b>día ${b.corte} / día ${b.pago}</b>` : ''}
-    </div></div><div class="panel" style="padding:0">${ms.map(movRow).join('') || '<div class="empty">Sin movimientos en el periodo</div>'}</div>`, (el) => {
+    </div></div>
+    ${b.name !== 'EFECTIVO' && b.type !== 'anticipo' ? `<button class="btn block" id="pagar" style="margin-bottom:8px">Pagar con ${b.type === 'tc' ? 'esta tarjeta' : 'esta cuenta'}</button>
+      <p class="hint" style="margin:0 0 14px">${b.app ? `Abre ${esc(b.appN || 'la app de tu banco')}. Cuando llegue el aviso del pago, la app te pedirá clasificarlo.` : 'Elige la app de tu banco; cuando llegue el aviso del pago, la app te pedirá clasificarlo.'}</p>` : ''}
+    <div class="panel" style="padding:0">${ms.map(movRow).join('') || '<div class="empty">Sin movimientos en el periodo</div>'}</div>`, (el) => {
     $$('[data-mov]', el).forEach((x) => (x.onclick = () => movDetail(x.dataset.mov)));
+    if ($('#pagar', el)) $('#pagar', el).onclick = () => pagarCon(S.accounts.find((a) => a.name === name));
   });
 }
 
@@ -327,6 +336,7 @@ function renderMovs() {
   list.forEach((m) => (byDay[m.f] = byDay[m.f] || []).push(m));
   $('#app').innerHTML = `<div class="top"><div><h1>Movimientos</h1><p>${all.length} en el periodo</p></div>
       <button class="range" id="msel"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17"/></svg>${esc(selLabel())}</button></div>
+    ${pendientes().length ? `<section class="sec"><div class="sec-h"><h2>Por clasificar</h2><button class="link" id="verband">Ver todos</button></div><div class="panel">${pendientes().slice(0, 3).map(detectRow).join('')}</div></section>` : ''}
     <input class="search" id="mq" type="search" placeholder="Buscar concepto, tercero, cuenta o valor" value="${esc(movQuery)}">
     <div class="flow" style="margin-bottom:6px"><div><div class="k">Entradas</div><div class="q num" style="color:var(--in)">${money(sum('in'))}</div></div><div><div class="k">Salidas</div><div class="q num" style="color:var(--out)">${money(sum('out'))}</div></div></div>
     ${Object.entries(byDay).map(([d, ms2]) => {
@@ -335,6 +345,8 @@ function renderMovs() {
     }).join('') || '<div class="empty"><b>Nada por aquí</b>No hay movimientos con ese filtro.</div>'}
     ${all.length > list.length ? `<p class="hint" style="text-align:center">Mostrando los 500 más recientes de ${all.length}. Usa el buscador para encontrar el resto.</p>` : ''}`;
   $('#msel').onclick = monthPicker;
+  if ($('#verband')) $('#verband').onclick = bandejaSheet;
+  $$('#app [data-det]').forEach((b) => (b.onclick = () => clasificar(b.dataset.det)));
   const mq2 = $('#mq');
   mq2.oninput = () => { movQuery = mq2.value; clearTimeout(mq2.t); mq2.t = setTimeout(() => { renderMovs(); const n = $('#mq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
   bindCommon();
@@ -397,11 +409,13 @@ function conceptosDe(d) {
   const g = S.params.grupos.find((x) => x.id === d);
   return g ? g.conceptos.filter((c) => c.activo !== false).map((c) => c.n) : [];
 }
-function movForm(m0, pl0, e0) {
-  if (!m0 && pl0 === 'activo') return compraActivoForm();
+function movForm(m0, pl0, e0, pre) {
+  if (!m0 && pl0 === 'activo') return compraActivoForm(pre);
   const m = m0 ? { ...m0 } : { id: uid(), f: today(), d: 'GASTOS_VARIOS', e: '', t: PD, g: '', h: '', i: '', m: '', n: 0, o: 0, p: 0, q: 0, r: 0, s: 0 };
   let plantilla = m0 ? null : (pl0 || 'gasto');
   if (!m0 && pl0) { m.d = PLANTILLAS[pl0].d; m.t = PLANTILLAS[pl0].t; if (e0) m.e = e0; }
+  const detId = pre && pre._det;
+  if (!m0 && pre) { for (const [k, v] of Object.entries(pre)) if (k !== '_det' && v !== undefined && v !== '') m[k] = v; }
   const html = () => {
     const P = plantilla && PLANTILLAS[plantilla];
     const isTC = P && P.pre;
@@ -474,6 +488,7 @@ function movForm(m0, pl0, e0) {
       if (ix >= 0) S.movs[ix] = m; else S.movs.push(m);
       const fa = (S.activos || []).find((x) => x.movId === m.id);
       if (fa) { if (m.d !== PPE_GRUPO || m.t === CART) delete fa.movId; else { fa.costo = m.n; fa.fecha = m.f; } }
+      if (detId) marcarDetectado(detId, m.id);
       save(); closeSheet(); render(); toast(m0 ? 'Cambios guardados' : 'Movimiento registrado');
     };
     const fn = $('#fn', el); if (!m0) setTimeout(() => fn.focus(), 250);
@@ -735,6 +750,7 @@ function snooze(pid, key) {
 function updateBadge() {
   const n = S ? pendingBills().filter((x) => x.o.pago <= today()).length : 0;
   const b = $('#progBadge'); b.hidden = !n; b.textContent = n;
+  const k = S ? pendientes().length : 0, mb = $('#movBadge'); if (mb) { mb.hidden = !k; mb.textContent = k; }
 }
 
 // ---------- Notificaciones locales ----------
@@ -1214,6 +1230,8 @@ function medioForm(a0) {
     <label class="f"><span>Tipo</span><div class="seg" id="mt">${TIPOS_M.map(([k, l]) => `<button data-v="${k}" class="${a.sub === k ? 'on' : ''}" ${a0 && uso && (k === 'tc') !== (a.sub === 'tc') ? 'disabled' : ''}>${l}</button>`).join('')}</div></label>
     <label class="f"><span>Nombre</span><input id="mn" value="${esc(a.name)}" placeholder="${a.sub === 'tc' ? 'TC BANCO *1234' : 'Cta Aho BANCO *1234'}"></label>
     <label class="f"><span>Número (opcional)</span><input id="mnum" value="${esc(a.num || '')}"></label>
+    <label class="f"><span>Últimos 4 dígitos (para reconocer los avisos del banco)</span><div class="two" style="grid-template-columns:1fr auto"><input id="ml4" class="num" inputmode="numeric" maxlength="4" value="${esc(a.last4 || '')}" placeholder="${esc((a.name.match(/\*(\d{4})/) || [])[1] || '1234')}"><button type="button" class="btn sm soft" id="mnfc">Leer con NFC</button></div>${a.brand ? `<div class="hint">${esc(a.brand)} vinculada por NFC</div>` : ''}</label>
+    ${NATIVE ? `<label class="f"><span>App para pagar</span><button type="button" class="tpick" id="mapp">${a.app ? `<b>${esc(a.appN || a.app)}</b>` : '<span>Elegir app del banco</span>'}<span>›</span></button></label>` : ''}
     ${a.sub === 'tc' ? `<div class="two"><label class="f"><span>Cupo</span><input id="mcupo" class="num" inputmode="numeric" value="${a.cupo || ''}"></label><label class="f"><span>Usar</span><input id="musar" value="${esc(a.usar || '')}" placeholder="Del 1 al 14"></label></div>
       <div class="two"><label class="f"><span>Día de corte</span><input id="mcorte" class="num" inputmode="numeric" value="${a.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="mpago" class="num" inputmode="numeric" value="${a.pago || ''}"></label></div>` : ''}
     <label class="f"><span>Color</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
@@ -1221,7 +1239,7 @@ function medioForm(a0) {
     ${a0 ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ma" ${a.activo !== false ? 'checked' : ''} style="width:auto"><span style="margin:0">Activo (se ofrece en los formularios)</span></label>` : ''}
     <div class="actions">${a0 && !uso ? '<button class="btn danger" id="mdel">Eliminar</button>' : '<button class="btn ghost" id="mx">Cancelar</button>'}<button class="btn" id="ms">Guardar</button></div>`, (el) => {
     const keep = () => {
-      a.name = $('#mn', el).value.trim(); a.num = $('#mnum', el).value.trim();
+      a.name = $('#mn', el).value.trim(); a.num = $('#mnum', el).value.trim(); a.last4 = $('#ml4', el).value.replace(/\D/g, '').slice(0, 4);
       const n = (id) => ($(id, el) ? +String($(id, el).value).replace(/\D/g, '') || 0 : 0);
       if (a.sub === 'tc') { a.cupo = n('#mcupo'); a.corte = n('#mcorte'); a.pago = n('#mpago'); a.usar = $('#musar', el).value.trim(); }
       if ($('#ma', el)) a.activo = $('#ma', el).checked;
@@ -1229,6 +1247,8 @@ function medioForm(a0) {
     };
     $$('#mt [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.sub = b.dataset.v; a.type = a.sub === 'tc' ? 'tc' : 'bank'; draw(); }));
     $$('[data-c]', el).forEach((b) => (b.onclick = () => { keep(); a.color = b.dataset.c; draw(); }));
+    $('#mnfc', el).onclick = () => { keep(); leerNfc((r) => { a.last4 = r.last4; a.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
+    if ($('#mapp', el)) $('#mapp', el).onclick = () => { keep(); elegirAppBanco(a, () => draw()); };
     if ($('#mx', el)) $('#mx', el).onclick = closeSheet;
     if ($('#mdel', el)) $('#mdel', el).onclick = () => { if (!confirm(`¿Eliminar ${a0.name}?`)) return; S.accounts = S.accounts.filter((x) => x !== a0); save(); closeSheet(); render(); };
     $('#ms', el).onclick = () => {
@@ -1258,10 +1278,11 @@ function medioForm(a0) {
 // El movimiento de compra (grupo de clase Activo) es el activo; para propiedad, planta y equipo
 // se crea además la ficha con vida útil y valor residual, enlazada al movimiento.
 const VIDA = { 'EQUIPO CELULAR': 3, MOTOCICLETA: 5 };
-function compraActivoForm() {
+function compraActivoForm(pre = {}) {
   const gruposActivo = S.params.grupos.filter((g) => g.clase === 'activo' && g.activo !== false);
   const c = { d: PPE_GRUPO, e: conceptosDe(PPE_GRUPO)[0] || 'EQUIPO CELULAR', nombre: '', valor: 0, fecha: today(), pago: 'contado', medio: '', h: '', i: '', cuota: 0, medioCuota: '', anios: 3, residual: 0, desc: '' };
   c.anios = VIDA[c.e] || 5;
+  if (pre.valor) c.valor = pre.valor; if (pre.fecha) c.fecha = pre.fecha; if (pre.medio) c.medio = pre.medio; if (pre.desc) c.desc = pre.desc;
   const n = (v) => +String(v || '').replace(/\D/g, '') || 0;
   const html = () => {
     const ppe = c.d === PPE_GRUPO, meses = Math.max(1, Math.round(c.anios * 12));
@@ -1340,6 +1361,7 @@ function compraActivoForm() {
           ci.q = calcGMF(ci); ci.s = totalOf(ci); S.movs.push(ci);
         }
       }
+      if (pre._det && movId) marcarDetectado(pre._det, movId);
       if (ppe) S.activos.push({ id: uid(), nombre: c.nombre, concepto: c.e, fecha: c.fecha, costo: c.valor, vidaMeses: Math.max(1, Math.round(c.anios * 12)), residual: c.residual, ...(movId ? { movId } : {}) });
       save(); closeSheet(); render();
       toast(ppe ? `${c.nombre} quedó en tu balance · depreciación ${money((c.valor - c.residual) / Math.max(1, Math.round(c.anios * 12)))} al mes` : 'Activo registrado');
@@ -1526,6 +1548,270 @@ function deshacerPaquete() {
   S = JSON.parse(b); migrate(); save(); localStorage.removeItem('jym.backup.prepaquete'); render(); toast('Cambios deshechos');
 }
 
+// ======================================================================
+// SEGURIDAD: BLOQUEO CON PIN, HUELLA O ROSTRO
+// La configuración vive aparte (jym.lock), no viaja en los respaldos. El PIN se guarda como
+// derivación PBKDF2-SHA256 con sal aleatoria, nunca en texto.
+// ======================================================================
+const LOCK_KEY = 'jym.lock';
+const lockCfg = () => { try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || {}; } catch { return {}; } };
+const saveLock = (c) => localStorage.setItem(LOCK_KEY, JSON.stringify(c));
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function hashPin(pin, saltB64) {
+  const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, key, 256));
+}
+async function setPin(pin) {
+  const c = lockCfg(); c.salt = b64(crypto.getRandomValues(new Uint8Array(16))); c.hash = await hashPin(pin, c.salt); saveLock(c);
+}
+const checkPin = async (pin) => { const c = lockCfg(); return !!c.hash && (await hashPin(pin, c.salt)) === c.hash; };
+let locked = false, hiddenAt = 0, onUnlock = [];
+async function bioStatus() { if (!NATIVE) return { weak: false }; try { return await Jym.biometryStatus(); } catch { return { weak: false }; } }
+function showLock(after) {
+  const c = lockCfg();
+  if (!c.on || !c.hash) { after && after(); return; }
+  if (after) onUnlock.push(after);
+  if (locked) return;
+  locked = true;
+  const el = $('#lock'); el.hidden = false;
+  let pin = '', fails = +(sessionStorage.getItem('jym.fails') || 0), waitUntil = 0;
+  const draw = (msg = '') => {
+    el.innerHTML = `<div class="lk"><img src="/icon.svg" alt="" width="56" height="56"><h2>JyM Contable</h2><p>${msg || 'Escribe tu PIN para entrar'}</p>
+      <div class="dots">${[0, 1, 2, 3, 4, 5].slice(0, Math.max(4, c.len || 4)).map((i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
+        <button data-k="bio" ${c.bio ? '' : 'style="visibility:hidden"'} aria-label="Usar huella o rostro"><svg viewBox="0 0 24 24"><path d="M12 11v4M8.5 8.5a5 5 0 0 1 8 3.5v2M7 12v2a5 5 0 0 0 3 4.6M17 17.5A5 5 0 0 1 14 19M5 9a8 8 0 0 1 14 0M4 13v-1"/></svg></button>
+        <button data-k="0">0</button><button data-k="del" aria-label="Borrar">⌫</button></div>
+      <button class="link" id="lkforgot" style="margin-top:16px">¿Olvidaste tu PIN?</button></div>`;
+    $$('[data-k]', el).forEach((b) => (b.onclick = () => key(b.dataset.k)));
+    $('#lkforgot', el).onclick = () => draw(c.bio ? 'Desbloquea con tu huella o rostro y luego cambia el PIN en Ajustes.' : 'Sin huella configurada no hay forma de recuperar el PIN. Si reinstalas la app, restaura tu último respaldo.');
+  };
+  const done = () => {
+    locked = false; el.hidden = true; el.innerHTML = ''; sessionStorage.removeItem('jym.fails');
+    const fns = onUnlock; onUnlock = []; fns.forEach((f) => f());
+  };
+  const key = async (k) => {
+    if (k === 'bio') return bio();
+    if (Date.now() < waitUntil) return draw(`Demasiados intentos. Espera ${Math.ceil((waitUntil - Date.now()) / 1000)} s`);
+    if (k === 'del') { pin = pin.slice(0, -1); return draw(); }
+    if (pin.length >= 6) return;
+    pin += k; draw();
+    if (pin.length === (c.len || 4)) {
+      if (await checkPin(pin)) return done();
+      fails++; sessionStorage.setItem('jym.fails', fails); pin = '';
+      if (fails % 5 === 0) waitUntil = Date.now() + 30000 * (fails / 5);
+      draw(fails % 5 === 0 ? 'Demasiados intentos. Espera 30 segundos.' : 'PIN incorrecto');
+    }
+  };
+  const bio = async () => {
+    if (!c.bio || !NATIVE) return;
+    try { await Jym.authenticate({ title: 'Desbloquear JyM Contable', negative: 'Usar PIN' }); done(); } catch { draw(); }
+  };
+  draw();
+  if (c.bio) setTimeout(bio, 300);
+}
+function lockOnResume() {
+  const c = lockCfg();
+  if (c.on && hiddenAt && Date.now() - hiddenAt >= (c.after || 0) * 1000) showLock();
+}
+async function applySecure() { if (NATIVE) try { await Jym.setSecure({ on: !!lockCfg().secure }); } catch {} }
+function pinSheet(title, cb) {
+  let p1 = '';
+  const ask = (msg) => openSheet(`<h3>${title}</h3><p class="sub">${msg}</p><label class="f"><span>PIN (4 a 6 números)</span><input id="pn1" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label><button class="btn block" id="pok">Continuar</button>`, (el) => {
+    const i = $('#pn1', el); setTimeout(() => i.focus(), 200);
+    $('#pok', el).onclick = async () => {
+      const v = i.value.replace(/\D/g, '');
+      if (v.length < 4) return toast('El PIN debe tener entre 4 y 6 números');
+      if (/^(\d)\1+$/.test(v) || '0123456789'.includes(v) || '9876543210'.includes(v)) return toast('Elige un PIN menos obvio');
+      if (!p1) { p1 = v; return ask('Escríbelo otra vez para confirmar.'); }
+      if (v !== p1) { p1 = ''; return ask('No coinciden. Escríbelo de nuevo.'); }
+      await setPin(v); const c = lockCfg(); c.len = v.length; saveLock(c); closeSheet(); cb && cb();
+    };
+  });
+  ask('Lo pedirá la app al abrirse.');
+}
+async function renderSeguridad(el) {
+  const c = lockCfg(), bs = await bioStatus();
+  const bioLabel = bs.face && bs.fingerprint ? 'huella o rostro' : bs.face ? 'rostro' : 'huella';
+  el.innerHTML = `<div class="panel pad">
+    <label class="f" style="display:flex;gap:10px;align-items:center;margin:0 0 6px"><input type="checkbox" id="lkon" ${c.on ? 'checked' : ''} style="width:auto"><span style="margin:0;font-size:.95rem;color:var(--ink)">Bloquear la app</span></label>
+    ${c.on ? `
+      ${NATIVE && bs.weak ? `<label class="f" style="display:flex;gap:10px;align-items:center;margin:10px 0 6px"><input type="checkbox" id="lkbio" ${c.bio ? 'checked' : ''} style="width:auto"><span style="margin:0;font-size:.95rem;color:var(--ink)">Desbloquear con ${bioLabel}</span></label>`
+        : `<p class="hint">${NATIVE ? 'Este celular no tiene huella o rostro configurados para apps. Configúralos en los ajustes de Android y vuelve aquí.' : 'La huella y el rostro funcionan en la app instalada.'}</p>`}
+      ${NATIVE && bs.weak && bs.face && !bs.strong ? '<p class="hint">Si tu celular usa reconocimiento facial con la cámara normal, Android puede mostrar solo la huella.</p>' : ''}
+      <label class="f" style="margin-top:12px"><span>Pedir desbloqueo al volver a la app</span><div class="seg" id="lkafter">${[[0, 'Siempre'], [60, 'Tras 1 min'], [300, 'Tras 5 min']].map(([v, l]) => `<button data-v="${v}" class="${(c.after || 0) === v ? 'on' : ''}">${l}</button>`).join('')}</div></label>
+      ${NATIVE ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="lksec" ${c.secure ? 'checked' : ''} style="width:auto"><span style="margin:0;font-size:.95rem;color:var(--ink)">Ocultar en apps recientes (también bloquea capturas de pantalla)</span></label>` : ''}
+      <button class="btn ghost block" id="lkpin">Cambiar PIN</button>` : '<p class="hint" style="margin:0">Pide PIN, huella o rostro cada vez que abras la app.</p>'}</div>`;
+  $('#lkon', el).onchange = async (e) => {
+    if (e.target.checked) pinSheet('Crea tu PIN', () => { const x = lockCfg(); x.on = true; x.after = x.after || 0; saveLock(x); toast('Bloqueo activado'); renderSeguridad(el); });
+    else {
+      e.target.checked = true;
+      verifyThen(() => { const x = lockCfg(); x.on = false; x.bio = false; x.secure = false; saveLock(x); applySecure(); toast('Bloqueo desactivado'); renderSeguridad(el); });
+    }
+  };
+  if ($('#lkbio', el)) $('#lkbio', el).onchange = async (e) => {
+    const x = lockCfg();
+    if (e.target.checked) { try { await Jym.authenticate({ title: 'Activar desbloqueo biométrico', negative: 'Cancelar' }); x.bio = true; saveLock(x); toast('Listo'); } catch { e.target.checked = false; } }
+    else { x.bio = false; saveLock(x); }
+  };
+  $$('#lkafter [data-v]', el).forEach((b) => (b.onclick = () => { const x = lockCfg(); x.after = +b.dataset.v; saveLock(x); renderSeguridad(el); }));
+  if ($('#lksec', el)) $('#lksec', el).onchange = (e) => { const x = lockCfg(); x.secure = e.target.checked; saveLock(x); applySecure(); };
+  if ($('#lkpin', el)) $('#lkpin', el).onclick = () => verifyThen(() => pinSheet('Nuevo PIN', () => toast('PIN cambiado')));
+}
+// Pide el PIN actual (o biometría) antes de cambiar la seguridad
+function verifyThen(fn) {
+  const c = lockCfg();
+  openSheet(`<h3>Confirma que eres tú</h3><p class="sub">Escribe tu PIN actual.</p><label class="f"><span>PIN</span><input id="vp" type="password" inputmode="numeric" maxlength="6"></label>
+    <div class="actions">${c.bio && NATIVE ? '<button class="btn ghost" id="vb">Usar huella o rostro</button>' : ''}<button class="btn" id="vok">Confirmar</button></div>`, (el) => {
+    setTimeout(() => $('#vp', el).focus(), 200);
+    $('#vok', el).onclick = async () => { if (await checkPin($('#vp', el).value)) { closeSheet(); fn(); } else toast('PIN incorrecto'); };
+    if ($('#vb', el)) $('#vb', el).onclick = async () => { try { await Jym.authenticate({ title: 'Confirma que eres tú', negative: 'Cancelar' }); closeSheet(); fn(); } catch {} };
+  });
+}
+
+// ======================================================================
+// DETECCIÓN DE PAGOS: avisos de bancos, SMS y Gmail → push → clasificar → registrar
+// ======================================================================
+const SUGERIDAS = /bancolombia|bbva|nequi|daviplata|davivienda|lulo|nu\b|banco|bank|mensajes|messages|sms|gmail|correo/i;
+async function importDetected() {
+  if (!NATIVE || !S) return null;
+  try {
+    const r = await Jym.getPending();
+    const items = Array.isArray(r.items) ? r.items : [];
+    S.detectados = S.detectados || [];
+    const known = new Set(S.detectados.map((d) => d.id));
+    let n = 0;
+    for (const it of items) {
+      if (known.has(it.id)) continue;
+      const d = { ...it, p: parseAviso(it, moneyAcc(), S.esperando), estado: 'pendiente' };
+      const dup = S.detectados.find((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, d));
+      if (dup) { d.estado = 'duplicado'; d.de = dup.id; } else n++;
+      S.detectados.push(d);
+    }
+    if (S.detectados.length > 400) S.detectados = S.detectados.slice(-400);
+    if (items.length) { save(); await Jym.clearPending({ ids: items.map((i) => i.id) }); }
+    return { nuevos: n, launch: r.launch };
+  } catch { return null; }
+}
+const pendientes = () => (S.detectados || []).filter((d) => d.estado === 'pendiente').sort((a, b) => b.ts - a.ts);
+function detectRow(d) {
+  const p = d.p || {};
+  return `<button class="row" data-det="${d.id}"><div class="dot ${p.dir === 'in' ? 'in' : 'out'}">${esc(initials(d.app))}</div>
+    <div class="t"><b>${esc(p.comercio || d.title || d.app)}</b><span>${esc([d.app, p.cuenta || (p.last4 ? '*' + p.last4 : ''), fdate(p.fecha)].filter(Boolean).join(' · '))}</span></div>
+    <div class="v num ${p.dir === 'in' ? 'in' : 'out'}">${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</div></button>`;
+}
+function bandejaSheet() {
+  const l = pendientes();
+  openSheet(`<h3>Por clasificar</h3><p class="sub">Movimientos detectados en los avisos de tus bancos. Tócalos para registrarlos.</p>
+    <div class="panel" style="padding:0 12px">${l.map(detectRow).join('') || '<div class="empty"><b>Todo clasificado</b>No hay movimientos pendientes.</div>'}</div>
+    ${l.length > 1 ? '<button class="btn ghost block" id="ignall" style="margin-top:12px">Ignorar todos</button>' : ''}`, (el) => {
+    $$('[data-det]', el).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)));
+    if ($('#ignall', el)) $('#ignall', el).onclick = () => { if (!confirm('¿Ignorar todos los pendientes?')) return; l.forEach((d) => (d.estado = 'ignorado')); save(); closeSheet(); render(); };
+  });
+}
+const TIPOS_CLAS = [['gasto', 'Gasto', 'Compra o pago de un servicio'], ['activo', 'Activo', 'Compra de un bien: celular, moto…'], ['pagotc', 'Pago de pasivo', 'Pago a tarjeta o deuda'], ['traslado', 'Traslado', 'Entre tus cuentas o retiro'], ['ingreso', 'Ingreso', 'Te pagaron o te transfirieron'], ['avance', 'Avance', 'Avance de tarjeta de crédito'], ['cartera', 'Pago o cobro de cartera', 'Abono a una cuenta por pagar o por cobrar']];
+function clasificar(id) {
+  const d = (S.detectados || []).find((x) => x.id === id); if (!d) return;
+  const p = d.p || {};
+  if (d.estado === 'registrado') { const m = S.movs.find((x) => x.id === d.movId); return m ? movDetail(m.id) : toast('Ya se registró'); }
+  openSheet(`<h3>${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</h3><p class="sub">${esc(d.app)} · ${fdate(p.fecha, true)}</p>
+    <div class="panel pad" style="background:var(--fog);margin-bottom:14px;font-size:.88rem;color:var(--ink-2)">${esc(p.texto)}</div>
+    <div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
+    <div class="sec-h"><h2>¿Qué fue?</h2></div>
+    <div class="panel" style="padding:0 12px">${TIPOS_CLAS.map(([k, l, s]) => `<button class="row" data-cl="${k}"><div class="t"><b>${l}${k === p.tipo ? ' <i class="pill green" style="font-style:normal;margin-left:6px">sugerido</i>' : ''}</b><span>${s}</span></div><span class="link">›</span></button>`).join('')}</div>
+    <div class="actions"><button class="btn ghost" id="clign">Ignorar</button><button class="btn ghost" id="clx">Después</button></div>`, (el) => {
+    $('#clx', el).onclick = closeSheet;
+    $('#clign', el).onclick = () => { d.estado = 'ignorado'; save(); closeSheet(); render(); toast('Movimiento ignorado'); };
+    $$('[data-cl]', el).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.cl, desc = [p.comercio, `(aviso ${d.app})`].filter(Boolean).join(' ');
+      const base = { n: Math.round(p.monto * 100) / 100, f: p.fecha, m: desc, _det: d.id };
+      if (k === 'activo') return compraActivoForm({ valor: Math.round(p.monto), fecha: p.fecha, medio: p.cuenta, desc: p.comercio, _det: d.id });
+      if (k === 'pagotc') return movForm(null, 'pagotc', p.tarjeta ? 'CUOTA ' + p.tarjeta : '', { ...base, g: p.cuenta && !cards().some((c) => c.name === p.cuenta) ? p.cuenta : '' });
+      if (k === 'avance') return movForm(null, 'avance', p.cuenta && cards().some((c) => c.name === p.cuenta) ? 'AVANCE ' + p.cuenta : '', base);
+      if (k === 'traslado') return movForm(null, 'traslado', /retiro/i.test(p.texto) ? 'EFECTIVO' : '', { ...base, g: p.cuenta });
+      if (k === 'ingreso') return movForm(null, 'ingreso', '', { ...base, g: p.cuenta });
+      if (k === 'cartera') return movForm(null, p.dir === 'in' ? 'ingreso' : 'gasto', '', { ...base, g: p.cuenta, t: CART });
+      return movForm(null, 'gasto', '', { ...base, g: p.cuenta });
+    }));
+  });
+}
+function marcarDetectado(detId, movId) {
+  const d = (S.detectados || []).find((x) => x.id === detId); if (!d) return;
+  d.estado = 'registrado'; d.movId = movId;
+  for (const x of S.detectados) if (x.de === detId) x.estado = 'duplicado';
+}
+async function revisarDetectados(abrir) {
+  const r = await importDetected(); if (!r) return;
+  updateBadge();
+  if (r.launch) { const go2 = () => clasificar(r.launch); locked ? onUnlock.push(go2) : go2(); }
+  else if (abrir !== false && r.nuevos && tab === 'inicio') render();
+}
+async function renderDeteccion(el) {
+  if (!NATIVE) { el.innerHTML = '<div class="panel pad"><p class="hint" style="margin:0">La detección de pagos funciona en la app instalada en Android.</p></div>'; return; }
+  let st; try { st = await Jym.detectStatus(); } catch { st = { permission: false, enabled: false, sources: [] }; }
+  const fuentes = new Set(st.sources || []);
+  el.innerHTML = `<div class="panel pad">
+    ${st.permission ? '<div class="verdict good" style="margin:0 0 12px">Permiso de notificaciones concedido.</div>'
+      : `<div class="verdict bad" style="margin:0 0 10px">Falta el permiso de acceso a notificaciones.</div><button class="btn block" id="dperm" style="margin-bottom:12px">Dar permiso</button>
+         <p class="hint" style="margin:-4px 0 12px">En la lista de Android, activa "JyM Contable: detección de pagos" y vuelve a la app. Solo se leen las apps que elijas abajo; nada sale del celular.</p>`}
+    <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="don" ${st.enabled ? 'checked' : ''} style="width:auto"><span style="margin:0;font-size:.95rem;color:var(--ink)">Detectar pagos en los avisos</span></label>
+    <p class="hint">Elige las apps que te avisan de tus movimientos: tus bancos, la app de Mensajes (SMS del banco) y Gmail (avisos de la llave).</p>
+    <button class="btn soft block" id="dapps">Elegir apps (${fuentes.size} elegidas)</button>
+    <button class="btn ghost block" id="dtest" style="margin-top:8px">Probar con un texto de ejemplo</button>
+    <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial de detectados</button></div>`;
+  if ($('#dperm', el)) $('#dperm', el).onclick = () => Jym.openListenerSettings();
+  $('#don', el).onchange = async (e) => { await Jym.setDetect({ enabled: e.target.checked, sources: [...fuentes] }); toast(e.target.checked ? 'Detección activada' : 'Detección pausada'); };
+  $('#dapps', el).onclick = async () => {
+    const { apps } = await Jym.listApps();
+    const sel = new Set(fuentes);
+    const draw = () => openSheet(`<h3>Apps que avisan tus movimientos</h3><p class="sub">Solo se leerán estas apps.</p>
+      <div class="panel" style="padding:0 12px">${apps.sort((a, b) => (SUGERIDAS.test(b.label) - SUGERIDAS.test(a.label)) || a.label.localeCompare(b.label)).map((a) => `<label class="row" style="cursor:pointer"><input type="checkbox" data-pk="${esc(a.pkg)}" ${sel.has(a.pkg) ? 'checked' : ''} style="width:20px;height:20px"><div class="t"><b>${esc(a.label)}</b><span>${SUGERIDAS.test(a.label) ? 'Sugerida' : ''}</span></div></label>`).join('')}</div>
+      <button class="btn block" id="dsave" style="margin-top:12px">Guardar</button>`, (s2) => {
+      $$('[data-pk]', s2).forEach((c) => (c.onchange = () => (c.checked ? sel.add(c.dataset.pk) : sel.delete(c.dataset.pk))));
+      $('#dsave', s2).onclick = async () => { await Jym.setDetect({ enabled: true, sources: [...sel] }); closeSheet(); toast(`${sel.size} apps elegidas · detección activada`); renderAjustes(); };
+    });
+    draw();
+  };
+  $('#dtest', el).onclick = () => openSheet(`<h3>Probar detección</h3><p class="sub">Pega el texto de un aviso de tu banco para ver cómo lo lee la app.</p>
+    <label class="f"><textarea id="tt" rows="4" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO… T.Cred *9976"></textarea></label><button class="btn block" id="tgo">Leer</button><div id="tres" style="margin-top:12px"></div>`, (s2) => {
+    $('#tgo', s2).onclick = () => { const p = parseAviso({ title: '', text: $('#tt', s2).value, ts: Date.now(), app: 'Prueba' }, moneyAcc(), S.esperando);
+      $('#tres', s2).innerHTML = `<div class="kv"><span>Valor</span><b class="num">${money(p.monto)}</b><span>Dirección</span><b>${p.dir === 'in' ? 'Entra' : 'Sale'}</b><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? '*' + p.last4 + ' sin vincular' : '—'))}</b><span>Comercio</span><b>${esc(p.comercio || '—')}</b><span>Sugerencia</span><b>${esc((TIPOS_CLAS.find((t) => t[0] === p.tipo) || [])[1])}</b></div>`; };
+  });
+  $('#dhist', el).onclick = () => { const l = [...(S.detectados || [])].sort((a, b) => b.ts - a.ts).slice(0, 80);
+    openSheet(`<h3>Historial</h3><p class="sub">Últimos movimientos detectados.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay detectados</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+}
+
+// ======================================================================
+// PAGAR CON TARJETA Y VINCULACIÓN NFC
+// ======================================================================
+async function pagarCon(a) {
+  if (!NATIVE) return toast('Disponible en la app instalada');
+  const abrir = async (pkg) => {
+    try { await Jym.openApp({ pkg }); S.esperando = { acc: a.name, ts: Date.now() }; save(); toast(`Esperando tu pago con ${a.name}…`); }
+    catch { toast('No se pudo abrir la app. Elige otra.'); elegirAppBanco(a, abrir); }
+  };
+  if (a.app) return abrir(a.app);
+  elegirAppBanco(a, abrir);
+}
+async function elegirAppBanco(a, cb) {
+  const { apps } = await Jym.listApps();
+  openSheet(`<h3>¿Con qué app pagas con ${esc(a.name)}?</h3><p class="sub">Se abrirá cada vez que toques "Pagar". Puedes cambiarla en Ajustes → Medios de pago.</p>
+    <div class="panel" style="padding:0 12px">${apps.sort((x, y) => (SUGERIDAS.test(y.label) - SUGERIDAS.test(x.label)) || x.label.localeCompare(y.label)).map((x) => `<button class="row" data-pk="${esc(x.pkg)}"><div class="t"><b>${esc(x.label)}</b><span>${SUGERIDAS.test(x.label) ? 'Sugerida' : ''}</span></div></button>`).join('')}</div>`, (el) => {
+    $$('[data-pk]', el).forEach((b) => (b.onclick = () => { a.app = b.dataset.pk; a.appN = b.querySelector('b').textContent; save(); closeSheet(); cb && cb(a.app); }));
+  });
+}
+async function leerNfc(cb) {
+  if (!NATIVE) return toast('El NFC funciona en la app instalada');
+  let st; try { st = await Jym.nfcStatus(); } catch { st = {}; }
+  if (!st.available) return toast('Este celular no tiene NFC');
+  if (!st.enabled) return toast('Activa el NFC en los ajustes rápidos del celular');
+  openSheet(`<h3>Acerca la tarjeta</h3><p class="sub">Pon la tarjeta contra la parte de atrás del celular y no la muevas hasta que vibre. Solo se leen la franquicia y los últimos 4 dígitos; el número completo no se guarda.</p>
+    <div class="nfcw"><div class="nfcr"></div><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/></svg></div>
+    <button class="btn ghost block" id="nx">Cancelar</button>`, (el) => { $('#nx', el).onclick = () => { Jym.stopCard().catch(() => {}); closeSheet(); }; });
+  try { const r = await Jym.readCard(); closeSheet(); cb(r); }
+  catch (e) { closeSheet(); toast(e.message || 'No se pudo leer la tarjeta'); }
+}
+
 // ---------- AJUSTES, RESPALDO Y ACTUALIZACIONES ----------
 let latest = null;
 async function checkUpdate(manual) {
@@ -1572,6 +1858,8 @@ async function renderAjustes() {
       <button class="row" data-par="par_medios"><div class="t"><b>Medios de pago</b><span>${moneyAcc().length} cuentas, billeteras y tarjetas</span></div><span class="link">›</span></button>
       <button class="row" data-par="par_activos"><div class="t"><b>Activos fijos</b><span>${S.activos.length ? S.activos.length + ' registrados' : 'Celular, moto… con su depreciación'}</span></div><span class="link">›</span></button>
       <button class="row" data-par="cierre"><div class="t"><b>Comenzar año nuevo</b><span>Cerrar el año y pasar el resultado al patrimonio</span></div><span class="link">›</span></button></div></section>
+    <section class="sec"><div class="sec-h"><h2>Seguridad</h2></div><div id="segBox"></div></section>
+    <section class="sec"><div class="sec-h"><h2>Detección de pagos</h2></div><div id="detBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Apariencia</h2></div><div class="panel pad">
       <label class="f" style="margin:0"><span>Modo noche</span><div class="seg" id="tema">${[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, l]) => `<button data-v="${k}" class="${S.settings.tema === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="hint">Automático sigue el modo claro u oscuro de tu celular.</div></label></div></section>
@@ -1591,6 +1879,7 @@ async function renderAjustes() {
   bindBack();
   $('#chk').onclick = async () => { await checkUpdate(true); $('#lv').textContent = latest ? latest.v : '—'; if (latest && newer(latest.v, VERSION)) openSheet(`<h3>Versión ${esc(latest.v)}</h3><p class="sub">Tienes la ${VERSION}. Descarga e instala la nueva APK; tus datos se conservan.</p><p style="white-space:pre-wrap;font-size:.9rem">${esc(latest.notes)}</p><button class="btn block" id="dl">Descargar e instalar</button>`, (el) => ($('#dl', el).onclick = () => openUrl(latest.url))); };
   $$('#tema [data-v]').forEach((b) => (b.onclick = () => { S.settings.tema = b.dataset.v; save(); applyTheme(); renderAjustes(); }));
+  renderSeguridad($('#segBox')); renderDeteccion($('#detBox'));
   $$('[data-par]').forEach((b) => (b.onclick = () => { if (b.dataset.par === 'cierre') return cierreSheet(); informe = b.dataset.par; render(); window.scrollTo(0, 0); }));
   $('#impp').onclick = () => pickFile(() => toast('Ese archivo es un respaldo completo. Usa "Restaurar respaldo".'));
   if ($('#undop')) $('#undop').onclick = deshacerPaquete;
@@ -1612,15 +1901,20 @@ load();
 applyTheme();
 if (S) processDue();
 render();
+applySecure();
+showLock(() => revisarDetectados());
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
 if (NATIVE) {
-  CapApp.addListener('resume', () => { if (S && processDue()) { render(); scheduleAll(); } else render(); });
+  CapApp.addListener('pause', () => { hiddenAt = Date.now(); });
+  CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); });
+  Jym.addListener('detectTap', () => revisarDetectados()).catch?.(() => {});
   CapApp.addListener('backButton', () => {
+    if (locked) return CapApp.minimizeApp();
     if (!$('#sheetWrap').hidden) return closeSheet();
     if (informe) { informe = null; return render(); }
     if (tab !== 'inicio') return go('inicio');
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { parseAviso, esDuplicado, clasificar, bandejaSheet, moneyAcc, marcarDetectado } };
