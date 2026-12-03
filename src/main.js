@@ -247,7 +247,7 @@ function renderHome() {
   $('#app').innerHTML = `
     <div class="top"><div><h1>Hola${S.settings.nombre ? ', ' + esc(S.settings.nombre) : ''}</h1><p>${fdate(today(), true)}</p></div>${rangeChip()}</div>
     <div id="updBanner"></div>
-    ${pendientes().length ? `<button class="banner" id="detBan" style="width:100%;border:0;text-align:left;background:var(--amber);color:#16203A"><p><b>${pendientes().length} movimiento${pendientes().length === 1 ? '' : 's'} por clasificar</b><br><span style="opacity:.8">Detectados en los avisos de tus bancos</span></p><span style="font-weight:700">Ver</span></button>` : ''}
+    ${pendientes().length ? `<button class="banner" id="detBan" style="width:100%;border:0;text-align:left;background:var(--amber);color:#16203A"><p><b>${pendientes().length} movimiento${pendientes().length === 1 ? '' : 's'} por clasificar</b><br><span style="opacity:.8">Avisos de tus bancos sin registrar</span></p><span style="font-weight:700">Ver</span></button>` : ''}
     <section class="hero">
       <div class="lbl">Dinero disponible al ${fdate(hasta)}</div>
       <div class="big num"><small>COP</small>${money(liquido)}</div>
@@ -1702,7 +1702,7 @@ function detectRow(d) {
 }
 function bandejaSheet() {
   const l = pendientes();
-  openSheet(`<h3>Por clasificar</h3><p class="sub">Movimientos detectados en los avisos de tus bancos. Tócalos para registrarlos.</p>
+  openSheet(`<h3>Por clasificar</h3><p class="sub">Avisos que compartiste o pegaste. Tócalos para registrarlos.</p>
     <div class="panel" style="padding:0 12px">${l.map(detectRow).join('') || '<div class="empty"><b>Todo clasificado</b>No hay movimientos pendientes.</div>'}</div>
     ${l.length > 1 ? '<button class="btn ghost block" id="ignall" style="margin-top:12px">Ignorar todos</button>' : ''}`, (el) => {
     $$('[data-det]', el).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)));
@@ -1746,39 +1746,56 @@ async function revisarDetectados(abrir) {
   if (r.launch) { const go2 = () => clasificar(r.launch); locked ? onUnlock.push(go2) : go2(); }
   else if (abrir !== false && r.nuevos && tab === 'inicio') render();
 }
-async function renderDeteccion(el) {
-  if (!NATIVE) { el.innerHTML = '<div class="panel pad"><p class="hint" style="margin:0">La detección de pagos funciona en la app instalada en Android.</p></div>'; return; }
-  let st; try { st = await Jym.detectStatus(); } catch { st = { permission: false, enabled: false, sources: [] }; }
-  const fuentes = new Set(st.sources || []);
-  el.innerHTML = `<div class="panel pad">
-    ${st.permission ? '<div class="verdict good" style="margin:0 0 12px">Permiso de notificaciones concedido.</div>'
-      : `<div class="verdict bad" style="margin:0 0 10px">Falta el permiso de acceso a notificaciones.</div><button class="btn block" id="dperm" style="margin-bottom:12px">Dar permiso</button>
-         <p class="hint" style="margin:-4px 0 12px">En la lista de Android, activa "JyM Contable: detección de pagos" y vuelve a la app. Solo se leen las apps que elijas abajo; nada sale del celular.</p>`}
-    <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="don" ${st.enabled ? 'checked' : ''} style="width:auto"><span style="margin:0;font-size:.95rem;color:var(--ink)">Detectar pagos en los avisos</span></label>
-    <p class="hint">Elige las apps que te avisan de tus movimientos: tus bancos, la app de Mensajes (SMS del banco) y Gmail (avisos de la llave).</p>
-    <button class="btn soft block" id="dapps">Elegir apps (${fuentes.size} elegidas)</button>
-    <button class="btn ghost block" id="dtest" style="margin-top:8px">Probar con un texto de ejemplo</button>
-    <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial de detectados</button></div>`;
-  if ($('#dperm', el)) $('#dperm', el).onclick = () => Jym.openListenerSettings();
-  $('#don', el).onchange = async (e) => { await Jym.setDetect({ enabled: e.target.checked, sources: [...fuentes] }); toast(e.target.checked ? 'Detección activada' : 'Detección pausada'); };
-  $('#dapps', el).onclick = async () => {
-    const { apps } = await Jym.listApps();
-    const sel = new Set(fuentes);
-    const draw = () => openSheet(`<h3>Apps que avisan tus movimientos</h3><p class="sub">Solo se leerán estas apps.</p>
-      <div class="panel" style="padding:0 12px">${apps.sort((a, b) => (SUGERIDAS.test(b.label) - SUGERIDAS.test(a.label)) || a.label.localeCompare(b.label)).map((a) => `<label class="row" style="cursor:pointer"><input type="checkbox" data-pk="${esc(a.pkg)}" ${sel.has(a.pkg) ? 'checked' : ''} style="width:20px;height:20px"><div class="t"><b>${esc(a.label)}</b><span>${SUGERIDAS.test(a.label) ? 'Sugerida' : ''}</span></div></label>`).join('')}</div>
-      <button class="btn block" id="dsave" style="margin-top:12px">Guardar</button>`, (s2) => {
-      $$('[data-pk]', s2).forEach((c) => (c.onchange = () => (c.checked ? sel.add(c.dataset.pk) : sel.delete(c.dataset.pk))));
-      $('#dsave', s2).onclick = async () => { await Jym.setDetect({ enabled: true, sources: [...sel] }); closeSheet(); toast(`${sel.size} apps elegidas · detección activada`); renderAjustes(); };
-    });
-    draw();
-  };
-  $('#dtest', el).onclick = () => openSheet(`<h3>Probar detección</h3><p class="sub">Pega el texto de un aviso de tu banco para ver cómo lo lee la app.</p>
-    <label class="f"><textarea id="tt" rows="4" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO… T.Cred *9976"></textarea></label><button class="btn block" id="tgo">Leer</button><div id="tres" style="margin-top:12px"></div>`, (s2) => {
-    $('#tgo', s2).onclick = () => { const p = parseAviso({ title: '', text: $('#tt', s2).value, ts: Date.now(), app: 'Prueba' }, moneyAcc(), S.esperando);
-      $('#tres', s2).innerHTML = `<div class="kv"><span>Valor</span><b class="num">${money(p.monto)}</b><span>Dirección</span><b>${p.dir === 'in' ? 'Entra' : 'Sale'}</b><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? '*' + p.last4 + ' sin vincular' : '—'))}</b><span>Comercio</span><b>${esc(p.comercio || '—')}</b><span>Sugerencia</span><b>${esc((TIPOS_CLAS.find((t) => t[0] === p.tipo) || [])[1])}</b></div>`; };
+function agregarAviso(texto, app = 'Pegado') {
+  const it = { id: 'p' + Date.now().toString(36), ts: Date.now(), pkg: 'pegado', app, title: '', text: texto };
+  const d = { ...it, p: parseAviso(it, moneyAcc(), S.esperando), estado: 'pendiente' };
+  S.detectados = S.detectados || [];
+  const dup = S.detectados.find((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, d));
+  if (dup && !confirm('Parece el mismo movimiento de un aviso anterior. ¿Registrarlo de todas formas?')) return;
+  S.detectados.push(d); save(); updateBadge(); clasificar(d.id);
+}
+function pegarAvisoSheet() {
+  openSheet(`<h3>Registrar desde un aviso</h3><p class="sub">Pega el texto del SMS, correo o aviso de tu banco. La app saca el valor, la tarjeta y el comercio.</p>
+    <label class="f"><textarea id="tt" rows="5" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO… T.Cred *9976"></textarea></label>
+    <button class="btn block" id="tgo">Continuar</button>`, (s2) => {
+    $('#tgo', s2).onclick = () => {
+      const v = $('#tt', s2).value.trim();
+      if (!parseAviso({ title: '', text: v, ts: Date.now(), app: '' }, moneyAcc(), null).monto) return toast('No encontré un valor en el texto');
+      agregarAviso(v);
+    };
   });
+}
+async function renderDeteccion(el) {
+  el.innerHTML = `<div class="panel pad">
+    <p class="hint" style="margin:0 0 10px">Cuando te llegue el aviso de un pago (SMS, correo de la llave o notificación del banco), ábrelo, toca <b>Compartir</b> y elige <b>JyM Contable</b>. La app abre el movimiento listo para clasificar.</p>
+    <p class="hint" style="margin:0 0 12px">También puedes copiar el texto y pegarlo aquí. La app no lee tus notificaciones ni tus mensajes por su cuenta, y no envía nada fuera del celular.</p>
+    <button class="btn soft block" id="dpaste">Pegar un aviso</button>
+    <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial</button></div>`;
+  $('#dpaste', el).onclick = pegarAvisoSheet;
   $('#dhist', el).onclick = () => { const l = [...(S.detectados || [])].sort((a, b) => b.ts - a.ts).slice(0, 80);
-    openSheet(`<h3>Historial</h3><p class="sub">Últimos movimientos detectados.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay detectados</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+    openSheet(`<h3>Historial</h3><p class="sub">Últimos avisos registrados.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay avisos</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+}
+// Al volver de la app del banco después de "Pagar con esta tarjeta"
+function preguntarPago() {
+  const e = S && S.esperando; if (!e) return;
+  if (Date.now() - e.ts > 30 * 60 * 1000) { S.esperando = null; save(); return; }
+  if (Date.now() - e.ts < 8000) return;
+  S.esperando = null; save();
+  const go2 = () => openSheet(`<h3>¿Hiciste un pago con ${esc(e.acc)}?</h3><p class="sub">Regístralo ahora para no olvidarlo.</p>
+    <div class="panel" style="padding:0 12px">
+      <button class="row" data-pp="gasto"><div class="t"><b>Sí, registrar un gasto</b><span>Pagado con ${esc(e.acc)}</span></div><span class="link">›</span></button>
+      <button class="row" data-pp="activo"><div class="t"><b>Sí, compré un activo</b><span>Celular, moto, equipo…</span></div><span class="link">›</span></button>
+      <button class="row" data-pp="aviso"><div class="t"><b>Pegar el aviso del banco</b><span>Toma el valor y el comercio del texto</span></div><span class="link">›</span></button>
+    </div><div class="actions"><button class="btn ghost block" id="ppno">No, no pagué</button></div>`, (el) => {
+    $('#ppno', el).onclick = closeSheet;
+    $$('[data-pp]', el).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.pp;
+      if (k === 'activo') return compraActivoForm({ medio: e.acc });
+      if (k === 'aviso') return pegarAvisoSheet();
+      movForm(null, 'gasto', '', { g: e.acc, f: today() });
+    }));
+  });
+  locked ? onUnlock.push(go2) : go2();
 }
 
 // ======================================================================
@@ -1787,7 +1804,7 @@ async function renderDeteccion(el) {
 async function pagarCon(a) {
   if (!NATIVE) return toast('Disponible en la app instalada');
   const abrir = async (pkg) => {
-    try { await Jym.openApp({ pkg }); S.esperando = { acc: a.name, ts: Date.now() }; save(); toast(`Esperando tu pago con ${a.name}…`); }
+    try { await Jym.openApp({ pkg }); S.esperando = { acc: a.name, ts: Date.now() }; save(); toast(`Al volver te pregunto por el pago`); }
     catch { toast('No se pudo abrir la app. Elige otra.'); elegirAppBanco(a, abrir); }
   };
   if (a.app) return abrir(a.app);
@@ -1859,7 +1876,7 @@ async function renderAjustes() {
       <button class="row" data-par="par_activos"><div class="t"><b>Activos fijos</b><span>${S.activos.length ? S.activos.length + ' registrados' : 'Celular, moto… con su depreciación'}</span></div><span class="link">›</span></button>
       <button class="row" data-par="cierre"><div class="t"><b>Comenzar año nuevo</b><span>Cerrar el año y pasar el resultado al patrimonio</span></div><span class="link">›</span></button></div></section>
     <section class="sec"><div class="sec-h"><h2>Seguridad</h2></div><div id="segBox"></div></section>
-    <section class="sec"><div class="sec-h"><h2>Detección de pagos</h2></div><div id="detBox"></div></section>
+    <section class="sec"><div class="sec-h"><h2>Registrar desde avisos</h2></div><div id="detBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Apariencia</h2></div><div class="panel pad">
       <label class="f" style="margin:0"><span>Modo noche</span><div class="seg" id="tema">${[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, l]) => `<button data-v="${k}" class="${S.settings.tema === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="hint">Automático sigue el modo claro u oscuro de tu celular.</div></label></div></section>
@@ -1907,7 +1924,7 @@ setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
 if (NATIVE) {
   CapApp.addListener('pause', () => { hiddenAt = Date.now(); });
-  CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); });
+  CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); preguntarPago(); });
   Jym.addListener('detectTap', () => revisarDetectados()).catch?.(() => {});
   CapApp.addListener('backButton', () => {
     if (locked) return CapApp.minimizeApp();
@@ -1917,4 +1934,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { parseAviso, esDuplicado, clasificar, bandejaSheet, moneyAcc, marcarDetectado } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso } };

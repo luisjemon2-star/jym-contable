@@ -15,7 +15,6 @@ import android.provider.Settings;
 import android.view.WindowManager;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
-import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 import com.getcapacitor.JSArray;
@@ -29,6 +28,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -40,56 +40,48 @@ public class JymPlugin extends Plugin {
     @Override
     public void load() {
         Activity a = getActivity();
-        if (a != null && a.getIntent() != null) launchDetect = a.getIntent().getStringExtra("jym_detect");
+        if (a != null && a.getIntent() != null && addShared(a.getIntent())) a.setIntent(new Intent());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
-        String id = intent.getStringExtra("jym_detect");
-        if (id != null) {
-            launchDetect = id;
+        if (addShared(intent)) {
             JSObject d = new JSObject();
-            d.put("id", id);
+            d.put("id", launchDetect);
             notifyListeners("detectTap", d, true);
         }
     }
 
-    private SharedPreferences prefs() {
-        return getContext().getSharedPreferences(JymNotificationListener.PREFS, android.content.Context.MODE_PRIVATE);
-    }
-
-    // ---------- Detección de pagos ----------
-    @PluginMethod
-    public void detectStatus(PluginCall call) {
-        Set<String> enabled = NotificationManagerCompat.getEnabledListenerPackages(getContext());
-        JSObject r = new JSObject();
-        r.put("permission", enabled.contains(getContext().getPackageName()));
-        r.put("enabled", prefs().getBoolean("enabled", false));
-        r.put("sources", new JSArray(new ArrayList<>(prefs().getStringSet("sources", new HashSet<String>()))));
-        call.resolve(r);
-    }
-
-    @PluginMethod
-    public void openListenerSettings(PluginCall call) {
-        Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(i);
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void setDetect(PluginCall call) {
+    /** Texto compartido desde un SMS, un correo o el aviso de un banco (menú Compartir → JyM Contable). */
+    private boolean addShared(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (text == null || text.trim().isEmpty()) return false;
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
         try {
-            Set<String> s = new HashSet<>();
-            JSArray arr = call.getArray("sources", new JSArray());
-            for (int i = 0; i < arr.length(); i++) s.add(arr.getString(i));
-            prefs().edit().putBoolean("enabled", call.getBoolean("enabled", false)).putStringSet("sources", s).apply();
-            call.resolve();
+            JSONArray q = new JSONArray(prefs().getString("queue", "[]"));
+            JSONObject o = new JSONObject();
+            String id = UUID.randomUUID().toString();
+            o.put("id", id);
+            o.put("ts", System.currentTimeMillis());
+            o.put("pkg", "compartido");
+            o.put("app", "Compartido");
+            o.put("title", subject == null ? "" : subject);
+            o.put("text", text.length() > 2000 ? text.substring(0, 2000) : text);
+            q.put(o);
+            prefs().edit().putString("queue", q.toString()).apply();
+            launchDetect = id;
+            return true;
         } catch (Exception e) {
-            call.reject(e.getMessage());
+            return false;
         }
     }
 
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences("jym_detect", android.content.Context.MODE_PRIVATE);
+    }
+
+    // ---------- Avisos compartidos (cola local) ----------
     @PluginMethod
     public void getPending(PluginCall call) {
         try {

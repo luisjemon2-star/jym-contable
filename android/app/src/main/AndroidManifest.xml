@@ -22,18 +22,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-        </activity>
-
-        <!-- Detección de pagos: lee las notificaciones de las apps que el usuario elige -->
-        <service
-            android:name=".JymNotificationListener"
-            android:label="JyM Contable: detección de pagos"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
+            <!-- Compartir un aviso del banco (SMS, correo, notificación) → JyM Contable -->
             <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
-        </service>
+
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"
