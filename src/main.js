@@ -221,18 +221,39 @@ function rangeSheet() {
 }
 
 // ---------- INICIO ----------
+// Diseños de tarjeta: imitan el color y la textura de cada plástico (sin logos de bancos ni franquicias)
+const SKINS = [
+  ['', 'Solo color', null],
+  ['azul-diagonal', 'Azul diagonal', '#2A6FBF'],
+  ['azul-noche', 'Azul noche', '#22408C'],
+  ['oro', 'Dorada con arco', '#C9A846'],
+  ['turquesa', 'Turquesa', '#2FA3BF'],
+  ['amarillo', 'Amarilla', '#F2D20F'],
+];
+const SKIN_OSCURO = new Set(['oro', 'amarillo']);
+const NFC_SVG = '<svg class="nfc" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8.5a5 5 0 0 1 0 7M10.5 6.5a8 8 0 0 1 0 11M14 4.5a11 11 0 0 1 0 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const SKIN_ARTE = {
+  'azul-noche': '<svg class="art" viewBox="0 0 300 190" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 H196 L210 52 L224 70 H300" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="1.1"/></svg>',
+  oro: '<svg class="art" viewBox="0 0 300 190" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke-width="3" stroke-linecap="round">'
+    + ['#E0533D', '#F08A2C', '#F5C542', '#4DAF6A', '#3D7FD0', '#7A4FB5'].map((c, i) => `<path d="M${150 + i * 4} 196 C ${215 + i * 3} ${150 - i * 2}, ${255 + i * 2} ${120 - i * 3}, 306 ${96 + i * 5}" stroke="${c}" opacity=".6"/>`).join('')
+    + '</g></svg>',
+};
 function walletCard(b) {
-  const light = ['#facc15', '#F5B83D', '#f59e0b'].includes((b.color || '').toLowerCase()) ? ' dark' : '';
+  const sk = b.skin || '';
+  const light = sk ? (SKIN_OSCURO.has(sk) ? ' dark' : '') : ['#facc15', '#F5B83D', '#f59e0b'].includes((b.color || '').toLowerCase()) ? ' dark' : '';
+  const cls = `wcard${light}${sk ? ' skin skin-' + sk : ''}`;
+  const deco = sk ? `${SKIN_ARTE[sk] || ''}<i class="emv"></i>${NFC_SVG}` : '';
+  const red = sk ? `${b.type === 'tc' ? 'Crédito' : 'Débito'}${b.brand ? ' · ' + esc(b.brand) : ''}` : '';
   if (b.type === 'tc') {
     const used = Math.max(0, Math.min(1, (b.deuda || 0) / (b.cupo || 1)));
-    return `<button class="wcard${light}" style="--c:${b.color}" data-acc="${esc(b.name)}">
-      <div><div class="wn">${esc(b.name)}</div><div class="wk">Usar ${esc(b.usar || '')} · paga el ${b.pago}</div></div>
+    return `<button class="${cls}" style="--c:${b.color}" data-acc="${esc(b.name)}">${deco}
+      <div><div class="wn">${esc(b.name)}</div><div class="wk">${red ? `${red} · paga el ${b.pago}` : `Usar ${esc(b.usar || '')} · paga el ${b.pago}`}</div></div>
       <div><div class="wk">Deuda</div><div class="wv num">${money(b.deuda)}</div>
       <div class="bar"><i style="width:${(used * 100).toFixed(0)}%"></i></div>
       <div class="wk" style="margin-top:4px">Disponible ${money(b.saldo)} de ${money(b.cupo)}</div></div></button>`;
   }
-  return `<button class="wcard${light}" style="--c:${b.color}" data-acc="${esc(b.name)}">
-    <div><div class="wn">${esc(b.name)}</div><div class="wk">${esc(b.num || 'Cuenta')}</div></div>
+  return `<button class="${cls}" style="--c:${b.color}" data-acc="${esc(b.name)}">${deco}
+    <div><div class="wn">${esc(b.name)}</div><div class="wk">${red || esc(b.num || 'Cuenta')}</div></div>
     <div><div class="wk">Saldo</div><div class="wv num">${money(b.saldo)}</div></div></button>`;
 }
 function renderHome() {
@@ -1235,7 +1256,9 @@ function medioForm(a0) {
     ${NATIVE ? `<label class="f"><span>App para pagar</span><button type="button" class="tpick" id="mapp">${a.app ? `<b>${esc(a.appN || a.app)}</b>` : '<span>Elegir app del banco</span>'}<span>›</span></button></label>` : ''}
     ${a.sub === 'tc' ? `<div class="two"><label class="f"><span>Cupo</span><input id="mcupo" class="num" inputmode="numeric" value="${a.cupo || ''}"></label><label class="f"><span>Usar</span><input id="musar" value="${esc(a.usar || '')}" placeholder="Del 1 al 14"></label></div>
       <div class="two"><label class="f"><span>Día de corte</span><input id="mcorte" class="num" inputmode="numeric" value="${a.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="mpago" class="num" inputmode="numeric" value="${a.pago || ''}"></label></div>` : ''}
-    <label class="f"><span>Color</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
+    ${a.sub !== 'efectivo' && a.sub !== 'anticipo' ? `<label class="f"><span>Diseño de la tarjeta</span><div class="skins">${SKINS.map(([k, l]) => `<button type="button" class="sk${(a.skin || '') === k ? ' on' : ''}" data-sk="${k}"><span class="wcard mini${k ? ' skin skin-' + k : ''}${SKIN_OSCURO.has(k) ? ' dark' : ''}" style="--c:${a.color}">${k ? (SKIN_ARTE[k] || '') + '<i class="emv"></i>' : ''}</span><small>${l}</small></button>`).join('')}</div></label>
+    <label class="f"><span>Franquicia</span><div class="seg" id="mbr">${['', 'Visa', 'Mastercard', 'Amex'].map((v) => `<button type="button" data-br="${v}" class="${(a.brand || '') === v ? 'on' : ''}">${v || 'Ninguna'}</button>`).join('')}</div></label>` : ''}
+    <label class="f"><span>${a.skin ? 'Color en listas' : 'Color'}</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
     ${!a0 ? `<label class="f"><span>Saldo inicial (opcional)</span><input id="msi" class="num" inputmode="numeric" placeholder="${a.sub === 'tc' ? 'Disponible hoy' : 'Saldo de hoy'}"></label>` : ''}
     ${a0 ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ma" ${a.activo !== false ? 'checked' : ''} style="width:auto"><span style="margin:0">Activo (se ofrece en los formularios)</span></label>` : ''}
     <div class="actions">${a0 && !uso ? '<button class="btn danger" id="mdel">Eliminar</button>' : '<button class="btn ghost" id="mx">Cancelar</button>'}<button class="btn" id="ms">Guardar</button></div>`, (el) => {
@@ -1248,6 +1271,8 @@ function medioForm(a0) {
     };
     $$('#mt [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.sub = b.dataset.v; a.type = a.sub === 'tc' ? 'tc' : 'bank'; draw(); }));
     $$('[data-c]', el).forEach((b) => (b.onclick = () => { keep(); a.color = b.dataset.c; draw(); }));
+    $$('[data-sk]', el).forEach((b) => (b.onclick = () => { keep(); a.skin = b.dataset.sk; const k = SKINS.find((x) => x[0] === a.skin); if (k && k[2]) a.color = k[2]; draw(); }));
+    $$('[data-br]', el).forEach((b) => (b.onclick = () => { keep(); a.brand = b.dataset.br; draw(); }));
     $('#mnfc', el).onclick = () => { keep(); leerNfc((r) => { a.last4 = r.last4; a.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
     if ($('#mapp', el)) $('#mapp', el).onclick = () => { keep(); elegirAppBanco(a, () => draw()); };
     if ($('#mx', el)) $('#mx', el).onclick = closeSheet;
@@ -1504,6 +1529,14 @@ function aplicarOps(D, ops) {
       if (m && Object.entries(o.set).every(([k, v]) => m[k] === v)) { log.push(`✓ Ya estaba: ${o.motivo || o.id}`); continue; }
       if (!m || Object.entries(o.match || {}).some(([k, v]) => (typeof v === 'number' ? Math.abs((+m[k] || 0) - v) > 0.5 : m[k] !== v))) { log.push(`⚠ Omitido ${o.id}: el registro ya no coincide`); continue; }
       Object.assign(m, o.set); log.push(o.motivo || `Registro ${o.id} actualizado`);
+    } else if (o.op === 'medio') {
+      // Ajusta la presentación de un medio de pago (diseño, franquicia, últimos 4). No toca movimientos.
+      const ends = [].concat(o.termina || []);
+      const a = D.accounts.find((x) => (!o.tipo || x.type === o.tipo) && (x.name === o.nombre || ends.some((t) => x.last4 === t || x.name.replace(/\s/g, '').endsWith('*' + t))));
+      if (!a) { log.push(`⚠ No encontré el medio ${o.nombre || '*' + ends.join(' o *')}`); continue; }
+      const k = SKINS.find((x) => x[0] === (o.set || {}).skin);
+      Object.assign(a, o.set || {}, k && k[2] && !(o.set || {}).color ? { color: k[2] } : {});
+      log.push(o.motivo || `${a.name}: diseño actualizado`);
     } else if (o.op === 'add') {
       if (D.movs.some((x) => x.id === o.mov.id)) continue;
       D.movs.push({ ...o.mov }); log.push(o.motivo || `Registro agregado ${o.mov.id}`);
@@ -2048,4 +2081,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet } };
