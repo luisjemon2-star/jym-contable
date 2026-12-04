@@ -18,8 +18,9 @@ import {
   anticipos, depreciacion, situacion, pygComparativo, comprasSinFicha, PPE_GRUPO,
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
-import { parseAviso, esDuplicado } from './detect.js';
-import { registerPlugin } from '@capacitor/core';
+import { parseAviso, esDuplicado, esParTraslado } from './detect.js';
+import { registerPlugin, CapacitorHttp } from '@capacitor/core';
+import SCRIPT_CORREO from './jym-correo.gs?raw';
 const Jym = registerPlugin('Jym');
 
 const VERSION = __APP_VERSION__;
@@ -1673,36 +1674,84 @@ function verifyThen(fn) {
 // DETECCIÓN DE PAGOS: avisos de bancos, SMS y Gmail → push → clasificar → registrar
 // ======================================================================
 const SUGERIDAS = /bancolombia|bbva|nequi|daviplata|davivienda|lulo|nu\b|banco|bank|mensajes|messages|sms|gmail|correo/i;
+// Agrega avisos (compartidos, pegados o traídos del correo) a la bandeja, agrupando repetidos y traslados
+function ingest(items) {
+  S.detectados = S.detectados || [];
+  const known = new Set(S.detectados.map((d) => d.id));
+  let n = 0;
+  for (const it of items) {
+    if (!it || known.has(it.id)) continue;
+    known.add(it.id);
+    const d = { ...it, p: parseAviso(it, moneyAcc(), S.esperando, S.settings.nombre), estado: 'pendiente' };
+    if (!d.p.monto) continue;
+    const dup = S.detectados.find((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, d));
+    if (dup) { d.estado = 'duplicado'; d.de = dup.id; }
+    else {
+      const par = S.detectados.find((x) => x.estado === 'pendiente' && !x.par && esParTraslado(x, d));
+      if (par) { d.par = par.id; par.par = d.id; d.p.tipo = 'traslado'; par.p.tipo = 'traslado'; }
+      else n++;
+    }
+    S.detectados.push(d);
+  }
+  if (S.detectados.length > 400) S.detectados = S.detectados.slice(-400);
+  return n;
+}
 async function importDetected() {
   if (!NATIVE || !S) return null;
   try {
     const r = await Jym.getPending();
     const items = Array.isArray(r.items) ? r.items : [];
-    S.detectados = S.detectados || [];
-    const known = new Set(S.detectados.map((d) => d.id));
-    let n = 0;
-    for (const it of items) {
-      if (known.has(it.id)) continue;
-      const d = { ...it, p: parseAviso(it, moneyAcc(), S.esperando), estado: 'pendiente' };
-      const dup = S.detectados.find((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, d));
-      if (dup) { d.estado = 'duplicado'; d.de = dup.id; } else n++;
-      S.detectados.push(d);
-    }
-    if (S.detectados.length > 400) S.detectados = S.detectados.slice(-400);
+    const n = ingest(items);
     if (items.length) { save(); await Jym.clearPending({ ids: items.map((i) => i.id) }); }
     return { nuevos: n, launch: r.launch };
   } catch { return null; }
 }
-const pendientes = () => (S.detectados || []).filter((d) => d.estado === 'pendiente').sort((a, b) => b.ts - a.ts);
+
+// ---------- Correo de tus bancos (script en la cuenta de Google del usuario) ----------
+const CORREO_KEY = 'jym.correo'; // enlace privado: solo en este celular, nunca en respaldos
+const correoCfg = () => { try { return JSON.parse(localStorage.getItem(CORREO_KEY)) || {}; } catch { return {}; } };
+const setCorreo = (c) => localStorage.setItem(CORREO_KEY, JSON.stringify(c));
+async function pedirCorreo(url) {
+  if (NATIVE) {
+    const r = await CapacitorHttp.get({ url, responseType: 'json' });
+    return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  }
+  const r = await fetch(url); return r.json();
+}
+let correoBusy = false;
+async function syncCorreo(force) {
+  const c = correoCfg();
+  if (!c.url || !S || correoBusy) return null;
+  if (!force && c.last && Date.now() - c.last < 60 * 1000) return null;
+  correoBusy = true;
+  try {
+    const sep = c.url.includes('?') ? '&' : '?';
+    const r = await pedirCorreo(`${c.url}${sep}desde=${c.desde || 0}`);
+    if (!r || !r.ok) { setCorreo({ ...c, last: Date.now(), err: r && r.error === 'clave' ? 'El enlace no es válido. Cópialo de nuevo desde el script.' : 'No se pudo leer el correo' }); return null; }
+    const items = r.items || [];
+    const n = ingest(items);
+    const desde = Math.max(c.desde || 0, ...items.map((i) => i.ts));
+    setCorreo({ ...c, desde, last: Date.now(), err: '' });
+    if (items.length) { save(); updateBadge(); if (tab === 'inicio' || tab === 'movs') render(); }
+    return n;
+  } catch {
+    setCorreo({ ...c, last: Date.now(), err: 'Sin conexión o el enlace no respondió' });
+    return null;
+  } finally { correoBusy = false; }
+}
+
+// En un traslado detectado por las dos puntas se muestra solo la salida
+const pendientes = () => (S.detectados || []).filter((d) => d.estado === 'pendiente' && !(d.par && d.p.dir === 'in' && (S.detectados.find((x) => x.id === d.par) || {}).estado === 'pendiente')).sort((a, b) => b.ts - a.ts);
+const parDe = (d) => d.par && (S.detectados || []).find((x) => x.id === d.par);
 function detectRow(d) {
   const p = d.p || {};
   return `<button class="row" data-det="${d.id}"><div class="dot ${p.dir === 'in' ? 'in' : 'out'}">${esc(initials(d.app))}</div>
-    <div class="t"><b>${esc(p.comercio || d.title || d.app)}</b><span>${esc([d.app, p.cuenta || (p.last4 ? '*' + p.last4 : ''), fdate(p.fecha)].filter(Boolean).join(' · '))}</span></div>
+    <div class="t"><b>${esc(parDe(d) ? `Traslado a ${parDe(d).p.cuenta || parDe(d).app}` : (p.comercio || d.title || d.app))}</b><span>${esc([d.app, p.cuenta || (p.last4 ? '*' + p.last4 : ''), fdate(p.fecha)].filter(Boolean).join(' · '))}</span></div>
     <div class="v num ${p.dir === 'in' ? 'in' : 'out'}">${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</div></button>`;
 }
 function bandejaSheet() {
   const l = pendientes();
-  openSheet(`<h3>Por clasificar</h3><p class="sub">Avisos que compartiste o pegaste. Tócalos para registrarlos.</p>
+  openSheet(`<h3>Por clasificar</h3><p class="sub">Avisos de tus bancos (correo, compartidos o pegados). Tócalos para registrarlos.</p>
     <div class="panel" style="padding:0 12px">${l.map(detectRow).join('') || '<div class="empty"><b>Todo clasificado</b>No hay movimientos pendientes.</div>'}</div>
     ${l.length > 1 ? '<button class="btn ghost block" id="ignall" style="margin-top:12px">Ignorar todos</button>' : ''}`, (el) => {
     $$('[data-det]', el).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)));
@@ -1716,19 +1765,23 @@ function clasificar(id) {
   if (d.estado === 'registrado') { const m = S.movs.find((x) => x.id === d.movId); return m ? movDetail(m.id) : toast('Ya se registró'); }
   openSheet(`<h3>${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</h3><p class="sub">${esc(d.app)} · ${fdate(p.fecha, true)}</p>
     <div class="panel pad" style="background:var(--fog);margin-bottom:14px;font-size:.88rem;color:var(--ink-2)">${esc(p.texto)}</div>
-    <div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
+    ${parDe(d) ? `<div class="verdict good" style="margin:0 0 12px">Parece un traslado entre tus cuentas: sale de ${esc(p.dir === 'out' ? p.cuenta : parDe(d).p.cuenta) || '—'} y llega a ${esc(p.dir === 'out' ? parDe(d).p.cuenta : p.cuenta) || '—'}.</div>` : ''}<div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
     <div class="sec-h"><h2>¿Qué fue?</h2></div>
     <div class="panel" style="padding:0 12px">${TIPOS_CLAS.map(([k, l, s]) => `<button class="row" data-cl="${k}"><div class="t"><b>${l}${k === p.tipo ? ' <i class="pill green" style="font-style:normal;margin-left:6px">sugerido</i>' : ''}</b><span>${s}</span></div><span class="link">›</span></button>`).join('')}</div>
     <div class="actions"><button class="btn ghost" id="clign">Ignorar</button><button class="btn ghost" id="clx">Después</button></div>`, (el) => {
     $('#clx', el).onclick = closeSheet;
-    $('#clign', el).onclick = () => { d.estado = 'ignorado'; save(); closeSheet(); render(); toast('Movimiento ignorado'); };
+    $('#clign', el).onclick = () => { d.estado = 'ignorado'; const pr = parDe(d); if (pr && pr.estado === 'pendiente') pr.estado = 'ignorado'; save(); closeSheet(); render(); toast('Movimiento ignorado'); };
     $$('[data-cl]', el).forEach((b) => (b.onclick = () => {
       const k = b.dataset.cl, desc = [p.comercio, `(aviso ${d.app})`].filter(Boolean).join(' ');
       const base = { n: Math.round(p.monto * 100) / 100, f: p.fecha, m: desc, _det: d.id };
       if (k === 'activo') return compraActivoForm({ valor: Math.round(p.monto), fecha: p.fecha, medio: p.cuenta, desc: p.comercio, _det: d.id });
       if (k === 'pagotc') return movForm(null, 'pagotc', p.tarjeta ? 'CUOTA ' + p.tarjeta : '', { ...base, g: p.cuenta && !cards().some((c) => c.name === p.cuenta) ? p.cuenta : '' });
       if (k === 'avance') return movForm(null, 'avance', p.cuenta && cards().some((c) => c.name === p.cuenta) ? 'AVANCE ' + p.cuenta : '', base);
-      if (k === 'traslado') return movForm(null, 'traslado', /retiro/i.test(p.texto) ? 'EFECTIVO' : '', { ...base, g: p.cuenta });
+      if (k === 'traslado') {
+        const par = parDe(d);
+        if (par) { const sal = p.dir === 'out' ? p : par.p, ent = p.dir === 'out' ? par.p : p; return movForm(null, 'traslado', ent.cuenta || '', { ...base, g: sal.cuenta || '' }); }
+        return movForm(null, 'traslado', /retiro/i.test(p.texto) ? 'EFECTIVO' : p.dir === 'in' ? p.cuenta : '', { ...base, g: p.dir === 'in' ? '' : p.cuenta });
+      }
       if (k === 'ingreso') return movForm(null, 'ingreso', '', { ...base, g: p.cuenta });
       if (k === 'cartera') return movForm(null, p.dir === 'in' ? 'ingreso' : 'gasto', '', { ...base, g: p.cuenta, t: CART });
       return movForm(null, 'gasto', '', { ...base, g: p.cuenta });
@@ -1739,6 +1792,8 @@ function marcarDetectado(detId, movId) {
   const d = (S.detectados || []).find((x) => x.id === detId); if (!d) return;
   d.estado = 'registrado'; d.movId = movId;
   for (const x of S.detectados) if (x.de === detId) x.estado = 'duplicado';
+  const par = parDe(d);
+  if (par && par.estado === 'pendiente') { par.estado = 'registrado'; par.movId = movId; }
 }
 async function revisarDetectados(abrir) {
   const r = await importDetected(); if (!r) return;
@@ -1748,11 +1803,12 @@ async function revisarDetectados(abrir) {
 }
 function agregarAviso(texto, app = 'Pegado') {
   const it = { id: 'p' + Date.now().toString(36), ts: Date.now(), pkg: 'pegado', app, title: '', text: texto };
-  const d = { ...it, p: parseAviso(it, moneyAcc(), S.esperando), estado: 'pendiente' };
-  S.detectados = S.detectados || [];
-  const dup = S.detectados.find((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, d));
-  if (dup && !confirm('Parece el mismo movimiento de un aviso anterior. ¿Registrarlo de todas formas?')) return;
-  S.detectados.push(d); save(); updateBadge(); clasificar(d.id);
+  const pre = { p: parseAviso(it, moneyAcc(), S.esperando, S.settings.nombre), ts: it.ts };
+  if ((S.detectados || []).some((x) => x.estado !== 'ignorado' && x.estado !== 'duplicado' && esDuplicado(x, pre)) && !confirm('Parece el mismo movimiento de un aviso anterior. ¿Registrarlo de todas formas?')) return;
+  ingest([it]);
+  const d = S.detectados.find((x) => x.id === it.id); if (!d) return toast('No encontré un valor en el texto');
+  if (d.estado === 'duplicado') d.estado = 'pendiente';
+  save(); updateBadge(); clasificar(d.id);
 }
 function pegarAvisoSheet() {
   openSheet(`<h3>Registrar desde un aviso</h3><p class="sub">Pega el texto del SMS, correo o aviso de tu banco. La app saca el valor, la tarjeta y el comercio.</p>
@@ -1760,20 +1816,76 @@ function pegarAvisoSheet() {
     <button class="btn block" id="tgo">Continuar</button>`, (s2) => {
     $('#tgo', s2).onclick = () => {
       const v = $('#tt', s2).value.trim();
-      if (!parseAviso({ title: '', text: v, ts: Date.now(), app: '' }, moneyAcc(), null).monto) return toast('No encontré un valor en el texto');
+      if (!parseAviso({ title: '', text: v, ts: Date.now(), app: '' }, moneyAcc(), null, S.settings.nombre).monto) return toast('No encontré un valor en el texto');
       agregarAviso(v);
     };
   });
 }
 async function renderDeteccion(el) {
+  const c = correoCfg();
+  const estado = c.url
+    ? `<div class="verdict ${c.err ? 'bad' : 'good'}" style="margin:0 0 10px">${c.err ? esc(c.err) : 'Conectado al correo de tus bancos.'}${c.last ? ` Última revisión: ${new Date(c.last).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}</div>`
+    : '<p class="hint" style="margin:0 0 10px">Conecta tu Gmail para que los correos de alertas de Bancolombia, BBVA, Nequi y Daviplata aparezcan solos en "Por clasificar". La app no envía mensajes adicionales: el único aviso es el correo del banco.</p>';
   el.innerHTML = `<div class="panel pad">
-    <p class="hint" style="margin:0 0 10px">Cuando te llegue el aviso de un pago (SMS, correo de la llave o notificación del banco), ábrelo, toca <b>Compartir</b> y elige <b>JyM Contable</b>. La app abre el movimiento listo para clasificar.</p>
-    <p class="hint" style="margin:0 0 12px">También puedes copiar el texto y pegarlo aquí. La app no lee tus notificaciones ni tus mensajes por su cuenta, y no envía nada fuera del celular.</p>
+    <h3 style="margin:0 0 8px;font-size:1rem">Correo de tus bancos</h3>${estado}
+    ${c.url ? '<button class="btn soft block" id="csync">Revisar correos ahora</button><button class="btn ghost block" id="cconf" style="margin-top:8px">Cambiar enlace o desconectar</button>'
+      : '<button class="btn block" id="cconf">Conectar el correo</button>'}
+    <button class="btn ghost block" id="cinst" style="margin-top:8px">Cómo instalar el script</button></div>
+    <div class="panel pad" style="margin-top:12px">
+    <h3 style="margin:0 0 8px;font-size:1rem">Compartir o pegar un aviso</h3>
+    <p class="hint" style="margin:0 0 12px">Para un SMS o aviso que no llegue al correo: ábrelo, toca <b>Compartir</b> y elige <b>JyM Contable</b>, o copia el texto y pégalo aquí.</p>
     <button class="btn soft block" id="dpaste">Pegar un aviso</button>
     <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial</button></div>`;
+  if ($('#csync', el)) $('#csync', el).onclick = async () => { toast('Revisando correos…'); const n = await syncCorreo(true); const c2 = correoCfg(); toast(c2.err ? c2.err : n ? `${n} movimiento${n === 1 ? '' : 's'} nuevo${n === 1 ? '' : 's'}` : 'No hay correos nuevos'); renderDeteccion(el); };
+  $('#cconf', el).onclick = () => correoSheet(() => renderDeteccion(el));
+  $('#cinst', el).onclick = instruccionesCorreo;
   $('#dpaste', el).onclick = pegarAvisoSheet;
   $('#dhist', el).onclick = () => { const l = [...(S.detectados || [])].sort((a, b) => b.ts - a.ts).slice(0, 80);
-    openSheet(`<h3>Historial</h3><p class="sub">Últimos avisos registrados.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay avisos</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+    openSheet(`<h3>Historial</h3><p class="sub">Últimos avisos recibidos.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay avisos</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+}
+function correoSheet(done) {
+  const c = correoCfg();
+  openSheet(`<h3>Conectar el correo</h3><p class="sub">Pega el enlace privado que te mostró el script al ejecutar "instalar". Queda guardado solo en este celular.</p>
+    <label class="f">Enlace del script<textarea id="curl" rows="3" placeholder="https://script.google.com/macros/s/…/exec?k=…">${esc(c.url || '')}</textarea></label>
+    ${c.url ? '' : `<label class="f">¿Desde cuándo traer correos?<select id="cdes"><option value="0">Solo los nuevos, desde ahora</option><option value="1">Desde ayer</option><option value="3">Últimos 3 días</option><option value="7">Últimos 7 días</option></select></label>
+    <p class="hint">Si ya registraste a mano los movimientos de esos días, elige "Solo los nuevos" para no repetirlos.</p>`}
+    <button class="btn block" id="cok">Probar y guardar</button>
+    ${c.url ? '<button class="btn ghost block" id="coff" style="margin-top:8px">Desconectar</button>' : ''}`, (el) => {
+    $('#cok', el).onclick = async () => {
+      const url = $('#curl', el).value.trim();
+      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+[?&]k=\w{20,}/.test(url)) return toast('El enlace debe empezar por https://script.google.com y terminar con ?k=…');
+      const b = $('#cok', el); b.disabled = true; b.textContent = 'Probando…';
+      try {
+        const r = await pedirCorreo(url + '&desde=' + Date.now());
+        if (!r || !r.ok) throw new Error(r && r.error);
+        const dias = $('#cdes', el) ? +$('#cdes', el).value : null;
+        const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
+        setCorreo({ url, desde, last: 0, err: '' });
+        closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
+      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; toast(e && e.message === 'clave' ? 'La clave del enlace no coincide' : 'No se pudo conectar. Revisa el enlace y que la implementación sea para "Cualquier persona".'); }
+    };
+    if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); closeSheet(); toast('Correo desconectado'); done && done(); };
+  });
+}
+function instruccionesCorreo() {
+  openSheet(`<h3>Instalar el lector de correos</h3><p class="sub">Se hace una sola vez y queda en tu cuenta de Google. Es más cómodo desde un computador, pero también se puede en el celular con Chrome en "Sitio de escritorio".</p>
+    <ol class="steps" style="padding-left:20px;line-height:1.55;color:var(--ink-2)">
+      <li>Toca <b>Copiar código</b>.</li>
+      <li>Abre <b>script.google.com</b> con la cuenta de Gmail donde te llegan las alertas → <b>Nuevo proyecto</b>. Borra lo que trae, pega el código y guarda (ícono de disquete). Ponle de nombre "JyM correo".</li>
+      <li><b>Implementar → Nueva implementación</b> → engranaje → <b>Aplicación web</b>. Ejecutar como: <b>Yo</b>. Quién tiene acceso: <b>Cualquier persona</b>. Toca <b>Implementar</b>.</li>
+      <li>Google pide autorizar: elige tu cuenta. Como el script es tuyo y no está publicado, dirá "Google no verificó esta app": toca <b>Configuración avanzada → Ir a JyM correo</b> → <b>Permitir</b>.</li>
+      <li>Arriba, en la lista de funciones, elige <b>instalar</b> y toca <b>Ejecutar</b>. En el registro aparece tu enlace privado; cópialo completo.</li>
+      <li>Vuelve aquí → <b>Conectar el correo</b> → pega el enlace.</li>
+    </ol>
+    <p class="hint">Activa en cada banco las alertas por correo de compras, transferencias y pagos. Si un banco usa un remitente distinto, crea en Gmail un filtro que le ponga la etiqueta <b>JyM</b> y también se leerá.</p>
+    <button class="btn block" id="ccopy">Copiar código</button>
+    <button class="btn ghost block" id="cshare" style="margin-top:8px">Compartir el código (para abrirlo en el computador)</button>`, (el) => {
+    $('#ccopy', el).onclick = async () => { try { await navigator.clipboard.writeText(SCRIPT_CORREO); toast('Código copiado'); } catch { const t = document.createElement('textarea'); t.value = SCRIPT_CORREO; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('Código copiado'); } };
+    $('#cshare', el).onclick = async () => {
+      if (!NATIVE) return toast('Disponible en la app instalada');
+      try { const f = await Filesystem.writeFile({ path: 'jym-correo.gs.txt', data: SCRIPT_CORREO, directory: Directory.Cache, encoding: Encoding.UTF8 }); await Share.share({ title: 'Script JyM correo', files: [f.uri] }); } catch { toast('No se pudo compartir'); }
+    };
+  });
 }
 // Al volver de la app del banco después de "Pagar con esta tarjeta"
 function preguntarPago() {
@@ -1876,7 +1988,7 @@ async function renderAjustes() {
       <button class="row" data-par="par_activos"><div class="t"><b>Activos fijos</b><span>${S.activos.length ? S.activos.length + ' registrados' : 'Celular, moto… con su depreciación'}</span></div><span class="link">›</span></button>
       <button class="row" data-par="cierre"><div class="t"><b>Comenzar año nuevo</b><span>Cerrar el año y pasar el resultado al patrimonio</span></div><span class="link">›</span></button></div></section>
     <section class="sec"><div class="sec-h"><h2>Seguridad</h2></div><div id="segBox"></div></section>
-    <section class="sec"><div class="sec-h"><h2>Registrar desde avisos</h2></div><div id="detBox"></div></section>
+    <section class="sec"><div class="sec-h"><h2>Avisos de tus bancos</h2></div><div id="detBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Apariencia</h2></div><div class="panel pad">
       <label class="f" style="margin:0"><span>Modo noche</span><div class="seg" id="tema">${[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, l]) => `<button data-v="${k}" class="${S.settings.tema === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="hint">Automático sigue el modo claro u oscuro de tu celular.</div></label></div></section>
@@ -1919,12 +2031,12 @@ applyTheme();
 if (S) processDue();
 render();
 applySecure();
-showLock(() => revisarDetectados());
+showLock(() => { revisarDetectados(); syncCorreo(true); });
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
 if (NATIVE) {
   CapApp.addListener('pause', () => { hiddenAt = Date.now(); });
-  CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); preguntarPago(); });
+  CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); preguntarPago(); syncCorreo(); });
   Jym.addListener('detectTap', () => revisarDetectados()).catch?.(() => {});
   CapApp.addListener('backButton', () => {
     if (locked) return CapApp.minimizeApp();
@@ -1934,4 +2046,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo } };
