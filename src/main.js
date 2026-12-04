@@ -1262,6 +1262,8 @@ function medioForm(a0) {
         const o = a0.name, n2 = a.name;
         for (const m of S.movs) { if (m.g === o) m.g = n2; if (m.e === o) m.e = n2; if (m.e === 'CUOTA ' + o) m.e = 'CUOTA ' + n2; if (m.e === 'AVANCE ' + o) m.e = 'AVANCE ' + n2; }
         for (const p of S.programados) if (p.medio === o) p.medio = n2;
+        for (const d of S.detectados || []) if (d.p) { if (d.p.cuenta === o) d.p.cuenta = n2; if (d.p.tarjeta === o) d.p.tarjeta = n2; }
+        for (const f of S.activos || []) if (f.medio === o) f.medio = n2;
         for (const g of S.params.grupos) for (const c of g.conceptos) { if (c.n === o) c.n = n2; if (c.n === 'CUOTA ' + o) c.n = 'CUOTA ' + n2; if (c.n === 'AVANCE ' + o) c.n = 'AVANCE ' + n2; }
       }
       if (a0) Object.assign(a0, a); else S.accounts.push(a);
