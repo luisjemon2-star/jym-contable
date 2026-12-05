@@ -40,16 +40,44 @@ public class JymPlugin extends Plugin {
     @Override
     public void load() {
         Activity a = getActivity();
-        if (a != null && a.getIntent() != null && addShared(a.getIntent())) a.setIntent(new Intent());
+        if (a != null && a.getIntent() != null && (addShared(a.getIntent()) || fromNotif(a.getIntent()))) a.setIntent(new Intent());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
-        if (addShared(intent)) {
+        if (addShared(intent) || fromNotif(intent)) {
             JSObject d = new JSObject();
             d.put("id", launchDetect);
             notifyListeners("detectTap", d, true);
         }
+    }
+
+    /** Toque en la notificación de un movimiento traído del correo. */
+    private boolean fromNotif(Intent intent) {
+        if (intent == null) return false;
+        String id = intent.getStringExtra("jym_detect");
+        if (id == null || id.isEmpty()) return false;
+        launchDetect = id;
+        return true;
+    }
+
+    /** Configura la revisión del correo en segundo plano: {url, desde, minutos}. minutos 0 la apaga. */
+    @PluginMethod
+    public void setCorreo(PluginCall call) {
+        SharedPreferences.Editor e = prefs().edit();
+        if (call.hasOption("url")) e.putString("correoUrl", call.getString("url", ""));
+        if (call.hasOption("desde")) {
+            long d = call.getLong("desde", 0L);
+            if (d > prefs().getLong("correoDesde", 0L)) e.putLong("correoDesde", d);
+        }
+        if (call.hasOption("reset")) e.putLong("correoDesde", call.getLong("reset", 0L));
+        e.apply();
+        if (call.hasOption("minutos")) {
+            int m = call.getInt("minutos", 0);
+            if (prefs().getString("correoUrl", "").isEmpty()) m = 0;
+            CorreoWorker.programar(getContext(), m);
+        }
+        call.resolve();
     }
 
     /** Texto compartido desde un SMS, un correo o el aviso de un banco (menú Compartir → JyM Contable). */

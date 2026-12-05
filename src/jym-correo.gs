@@ -21,6 +21,7 @@ const BANCOS = [
   ['Nequi', 'nequi'],
   ['Daviplata', 'daviplata'],
   ['Davivienda', 'davivienda'],
+  ['Bre-B', 'breb'],
 ];
 const DIAS_MAX = 30;
 const ES_MOVIMIENTO = /compr|pag[oóa]|transfer|env[ií]|recibi|retir|avance|abono|consignaci|bre-b|llave|d[eé]bito|movimiento|transacci/i;
@@ -53,7 +54,7 @@ function doGet(e) {
   if (!clave || p.k !== clave) return salida({ ok: false, error: 'clave' });
 
   const desde = Math.max(Number(p.desde) || 0, Date.now() - DIAS_MAX * 864e5);
-  const remitentes = ['bancolombia', 'notificacionesbancolombia', 'bbva', 'nequi', 'daviplata', 'davivienda']
+  const remitentes = ['bancolombia', 'notificacionesbancolombia', 'bbva', 'nequi', 'daviplata', 'davivienda', 'notificacionesbreb']
     .map(function (x) { return 'from:' + x; }).join(' ');
   const consulta = '{' + remitentes + ' label:JyM} after:' + Math.floor((desde - 36e5) / 1000);
 

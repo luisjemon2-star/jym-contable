@@ -1746,6 +1746,17 @@ async function importDetected() {
 const CORREO_KEY = 'jym.correo'; // enlace privado: solo en este celular, nunca en respaldos
 const correoCfg = () => { try { return JSON.parse(localStorage.getItem(CORREO_KEY)) || {}; } catch { return {}; } };
 const setCorreo = (c) => localStorage.setItem(CORREO_KEY, JSON.stringify(c));
+// Revisión en segundo plano (Android): el trabajo nativo consulta el script y muestra la notificación
+const minCorreo = (c) => (c.url ? (c.min == null ? 15 : c.min) : 0);
+function correoNativo(extra = {}) {
+  if (!NATIVE) return;
+  const c = correoCfg();
+  Jym.setCorreo({ url: c.url || '', desde: c.desde || 0, minutos: minCorreo(c), ...extra }).catch?.(() => {});
+}
+async function permisoNotif() {
+  if (!NATIVE) return true;
+  try { const p = await LocalNotifications.checkPermissions(); if (p.display === 'granted') return true; const r = await LocalNotifications.requestPermissions(); return r.display === 'granted'; } catch { return false; }
+}
 // Devuelve el JSON del script o lanza un Error con una explicación clara de lo que respondió Google
 async function pedirCorreo(url) {
   let status = 0, data;
@@ -1779,6 +1790,7 @@ async function syncCorreo(force) {
     const n = ingest(items);
     const desde = Math.max(c.desde || 0, ...items.map((i) => i.ts));
     setCorreo({ ...c, desde, last: Date.now(), err: '' });
+    correoNativo();
     if (items.length) { save(); updateBadge(); if (tab === 'inicio' || tab === 'movs') render(); }
     return n;
   } catch (e) {
@@ -1807,7 +1819,7 @@ function bandejaSheet() {
 }
 const TIPOS_CLAS = [['gasto', 'Gasto', 'Compra o pago de un servicio'], ['activo', 'Activo', 'Compra de un bien: celular, moto…'], ['pagotc', 'Pago de pasivo', 'Pago a tarjeta o deuda'], ['traslado', 'Traslado', 'Entre tus cuentas o retiro'], ['ingreso', 'Ingreso', 'Te pagaron o te transfirieron'], ['avance', 'Avance', 'Avance de tarjeta de crédito'], ['cartera', 'Pago o cobro de cartera', 'Abono a una cuenta por pagar o por cobrar']];
 function clasificar(id) {
-  const d = (S.detectados || []).find((x) => x.id === id); if (!d) return;
+  const d = (S.detectados || []).find((x) => x.id === id); if (!d) return pendientes().length ? bandejaSheet() : null;
   const p = d.p || {};
   if (d.estado === 'registrado') { const m = S.movs.find((x) => x.id === d.movId); return m ? movDetail(m.id) : toast('Ya se registró'); }
   openSheet(`<h3>${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</h3><p class="sub">${esc(d.app)} · ${fdate(p.fecha, true)}</p>
@@ -1872,9 +1884,10 @@ async function renderDeteccion(el) {
   const c = correoCfg();
   const estado = c.url
     ? `<div class="verdict ${c.err ? 'bad' : 'good'}" style="margin:0 0 10px">${c.err ? esc(c.err) : 'Conectado al correo de tus bancos.'}${c.last ? ` Última revisión: ${new Date(c.last).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}</div>`
-    : '<p class="hint" style="margin:0 0 10px">Conecta tu Gmail para que los correos de alertas de Bancolombia, BBVA, Nequi y Daviplata aparezcan solos en "Por clasificar". La app no envía mensajes adicionales: el único aviso es el correo del banco.</p>';
+    : '<p class="hint" style="margin:0 0 10px">Conecta tu Gmail para que los correos de alertas de Bancolombia, BBVA, Nequi y Daviplata aparezcan solos en "Por clasificar". Puedes elegir que JyM te avise con una notificación cuando llegue un pago o te entre dinero.</p>';
   el.innerHTML = `<div class="panel pad">
     <h3 style="margin:0 0 8px;font-size:1rem">Correo de tus bancos</h3>${estado}
+    ${c.url && NATIVE ? `<label class="f" style="margin-bottom:10px"><span>Notificarme cuando llegue un movimiento</span><select id="cmin">${[[15, 'Sí, revisar cada 15 minutos'], [30, 'Sí, cada 30 minutos'], [60, 'Sí, cada hora'], [0, 'No, solo al abrir la app']].map(([v, l]) => `<option value="${v}" ${minCorreo(c) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
     ${c.url ? '<button class="btn soft block" id="csync">Revisar correos ahora</button><button class="btn ghost block" id="cconf" style="margin-top:8px">Cambiar enlace o desconectar</button>'
       : '<button class="btn block" id="cconf">Conectar el correo</button>'}
     <button class="btn ghost block" id="cinst" style="margin-top:8px">Cómo instalar el script</button></div>
@@ -1884,6 +1897,7 @@ async function renderDeteccion(el) {
     <button class="btn soft block" id="dpaste">Pegar un aviso</button>
     <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial</button></div>`;
   if ($('#csync', el)) $('#csync', el).onclick = async () => { toast('Revisando correos…'); const n = await syncCorreo(true); const c2 = correoCfg(); toast(c2.err ? c2.err : n ? `${n} movimiento${n === 1 ? '' : 's'} nuevo${n === 1 ? '' : 's'}` : 'No hay correos nuevos'); renderDeteccion(el); };
+  if ($('#cmin', el)) $('#cmin', el).onchange = async (ev) => { const m = +ev.target.value; if (m && !(await permisoNotif())) { toast('Activa las notificaciones de JyM en los ajustes del celular'); } setCorreo({ ...correoCfg(), min: m }); correoNativo(); toast(m ? `Te avisaré cada vez que llegue un movimiento (revisión cada ${m === 60 ? 'hora' : m + ' min'})` : 'Solo se revisará al abrir la app'); };
   $('#cconf', el).onclick = () => correoSheet(() => renderDeteccion(el));
   $('#cinst', el).onclick = instruccionesCorreo;
   $('#dpaste', el).onclick = pegarAvisoSheet;
@@ -1919,11 +1933,12 @@ function correoSheet(done) {
         if (!r || !r.ok) throw new Error(r && r.error === 'clave' ? 'La clave no coincide con la del script. Ejecuta "instalar" y copia la clave que aparece.' : 'Respuesta inesperada del script');
         const dias = $('#cdes', el) ? +$('#cdes', el).value : null;
         const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
-        setCorreo({ url, desde, last: 0, err: '' });
+        setCorreo({ ...c, url, desde, last: 0, err: '' });
+        await permisoNotif(); correoNativo({ reset: desde || Date.now() });
         closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
       } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; err(((e && e.message) || 'No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.') + (id.length < 60 && /sesi/.test((e && e.message) || '') ? ' Además, el código de esa URL es corto, como el de la implementación de prueba: en Gestionar implementaciones elige la implementación activa con número de versión.' : '')); }
     };
-    if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); closeSheet(); toast('Correo desconectado'); done && done(); };
+    if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); correoNativo({ url: '', minutos: 0 }); closeSheet(); toast('Correo desconectado'); done && done(); };
   });
 }
 function instruccionesCorreo() {
@@ -2091,7 +2106,8 @@ applyTheme();
 if (S) processDue();
 render();
 applySecure();
-showLock(() => { revisarDetectados(); syncCorreo(true); });
+correoNativo();
+  showLock(() => { revisarDetectados(); syncCorreo(true); });
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
 if (NATIVE) {

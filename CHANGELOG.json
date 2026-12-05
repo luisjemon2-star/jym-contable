@@ -9,5 +9,6 @@
   "1.5.1": "Nuevo: diseño de tarjeta para cada medio de pago (azul diagonal, azul noche, dorada con arco, turquesa y amarilla), con chip, contactless, tipo (crédito o débito) y franquicia. Se elige en Ajustes → Medios de pago. Al renombrar un medio también se actualizan los avisos pendientes.",
   "1.5.2": "Conectar el correo: la app detecta el enlace de prueba (/dev) del script y explica cómo copiar el enlace correcto (/exec).",
   "1.5.3": "Conectar el correo: muestra el motivo exacto cuando no conecta (acceso, permisos, clave o enlace) y acepta el enlace aunque se pegue partido en varias líneas.",
-  "1.5.4": "Conectar el correo: ahora se pegan por separado la URL de la aplicación web (/exec) y la clave. La app detecta la URL de prueba (/dev o el código corto) y explica cuál copiar. El script ya no muestra el enlace de prueba."
+  "1.5.4": "Conectar el correo: ahora se pegan por separado la URL de la aplicación web (/exec) y la clave. La app detecta la URL de prueba (/dev o el código corto) y explica cuál copiar. El script ya no muestra el enlace de prueba.",
+  "1.6.0": "Nuevo: notificaciones en el celular cuando llega un movimiento al correo de tus bancos, aunque la app esté cerrada (\"Te llegó $X\" o \"Salieron $X\"). Al tocarla se abre para clasificarlo. Se elige cada cuánto revisar en Ajustes → Avisos de tus bancos. En la pantalla bloqueada no se muestran valores. El script ahora también lee los correos de notificacionesBreB."
 }
