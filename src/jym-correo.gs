@@ -10,8 +10,9 @@
  *  1. Pega este código en script.google.com → Nuevo proyecto y guarda.
  *  2. Implementar → Nueva implementación → tipo "Aplicación web".
  *     Ejecutar como: Yo. Quién tiene acceso: Cualquier persona. → Implementar → Autorizar.
- *  3. Elige la función "instalar" arriba y toca Ejecutar. En el registro aparece tu enlace.
- *  4. Copia ese enlace y pégalo en JyM Contable → Ajustes → Correo de tus bancos.
+ *  3. Copia la "URL de la aplicación web" (termina en /exec).
+ *  4. Elige la función "instalar" arriba y toca Ejecutar. En el registro aparece tu clave.
+ *  5. En JyM Contable → Ajustes → Avisos de tus bancos → Conectar el correo, pega el enlace y la clave.
  */
 
 const BANCOS = [
@@ -33,28 +34,14 @@ function instalar() {
     props.setProperty('CLAVE', clave);
   }
   GmailApp.search('from:bancolombia', 0, 1); // confirma el permiso de lectura de Gmail
-  const url = ScriptApp.getService().getUrl();
-  if (!url) {
-    Logger.log('Primero haz Implementar → Nueva implementación → Aplicación web, y vuelve a ejecutar "instalar".');
-    return;
-  }
-  if (/\/dev$/.test(url)) {
-    Logger.log('Google dio el enlace de prueba (/dev), que no sirve para la app.');
-    Logger.log('Ve a Implementar → Gestionar implementaciones, copia la "URL de la aplicación web" (termina en /exec) y agrégale al final:');
-    Logger.log('?k=' + clave);
-    return;
-  }
-  if (/\/dev$/.test(url)) {
-    Logger.log('Google devolvió el enlace de prueba (/dev), que no sirve para la app.');
-    Logger.log('Ve a Implementar → Gestionar implementaciones, copia la "URL de la aplicación web" (termina en /exec) y agrégale al final:');
-    Logger.log('?k=' + clave);
-    return;
-  }
-  Logger.log('Tu enlace privado para JyM Contable (no lo compartas):');
-  Logger.log(url + '?k=' + clave);
+  // Nota: desde el editor, ScriptApp.getService().getUrl() devuelve el enlace de prueba (/dev),
+  // que la app no puede usar. Por eso aquí solo se muestra la clave.
+  Logger.log('Tu clave para JyM Contable (no la compartas):');
+  Logger.log(clave);
+  Logger.log('El enlace cópialo de Implementar → Gestionar implementaciones → URL de la aplicación web (termina en /exec).');
 }
 
-/** Si crees que alguien vio tu enlace, ejecuta esta función y pega el enlace nuevo en la app. */
+/** Si crees que alguien vio tu clave, ejecuta esta función y pega la clave nueva en la app. */
 function nuevaClave() {
   PropertiesService.getScriptProperties().deleteProperty('CLAVE');
   instalar();

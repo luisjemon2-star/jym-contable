@@ -8,5 +8,6 @@
   "1.5.0": "Nuevo: los correos de alertas de Bancolombia, BBVA, Nequi y Daviplata llegan solos a Por clasificar, mediante un script que instalas una vez en tu cuenta de Google (Ajustes → Avisos de tus bancos). La app no envía mensajes adicionales. Lee correos sin signo $ (Nequi) y la cuenta origen de BBVA; reconoce los traslados entre tus cuentas cuando llegan la salida y la entrada, y los registra en un solo movimiento.",
   "1.5.1": "Nuevo: diseño de tarjeta para cada medio de pago (azul diagonal, azul noche, dorada con arco, turquesa y amarilla), con chip, contactless, tipo (crédito o débito) y franquicia. Se elige en Ajustes → Medios de pago. Al renombrar un medio también se actualizan los avisos pendientes.",
   "1.5.2": "Conectar el correo: la app detecta el enlace de prueba (/dev) del script y explica cómo copiar el enlace correcto (/exec).",
-  "1.5.3": "Conectar el correo: muestra el motivo exacto cuando no conecta (acceso, permisos, clave o enlace) y acepta el enlace aunque se pegue partido en varias líneas."
+  "1.5.3": "Conectar el correo: muestra el motivo exacto cuando no conecta (acceso, permisos, clave o enlace) y acepta el enlace aunque se pegue partido en varias líneas.",
+  "1.5.4": "Conectar el correo: ahora se pegan por separado la URL de la aplicación web (/exec) y la clave. La app detecta la URL de prueba (/dev o el código corto) y explica cuál copiar. El script ya no muestra el enlace de prueba."
 }

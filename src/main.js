@@ -1892,26 +1892,36 @@ async function renderDeteccion(el) {
 }
 function correoSheet(done) {
   const c = correoCfg();
-  openSheet(`<h3>Conectar el correo</h3><p class="sub">Pega el enlace privado que te mostró el script al ejecutar "instalar". Queda guardado solo en este celular.</p>
-    <label class="f">Enlace del script<textarea id="curl" rows="3" placeholder="https://script.google.com/macros/s/…/exec?k=…">${esc(c.url || '')}</textarea></label>
+  const [base0, k0] = (c.url || '').split(/[?&]k=/);
+  openSheet(`<h3>Conectar el correo</h3><p class="sub">Quedan guardados solo en este celular.</p>
+    <label class="f">URL de la aplicación web<textarea id="curl" rows="3" placeholder="https://script.google.com/macros/s/…/exec">${esc(base0 || '')}</textarea>
+      <span class="hint">En el script: Implementar → Gestionar implementaciones → la implementación activa (no la de prueba) → copiar URL. Termina en /exec.</span></label>
+    <label class="f">Clave<input id="ckey" value="${esc(k0 || '')}" placeholder="La que muestra instalar en el registro" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
     ${c.url ? '' : `<label class="f">¿Desde cuándo traer correos?<select id="cdes"><option value="0">Solo los nuevos, desde ahora</option><option value="1">Desde ayer</option><option value="3">Últimos 3 días</option><option value="7">Últimos 7 días</option></select></label>
     <p class="hint">Si ya registraste a mano los movimientos de esos días, elige "Solo los nuevos" para no repetirlos.</p>`}
     <div class="verdict bad" id="cerr" hidden style="margin:0 0 10px;word-break:break-word"></div>
     <button class="btn block" id="cok">Probar y guardar</button>
     ${c.url ? '<button class="btn ghost block" id="coff" style="margin-top:8px">Desconectar</button>' : ''}`, (el) => {
+    const err = (m) => { const box = $('#cerr', el); box.hidden = false; box.textContent = m; };
     $('#cok', el).onclick = async () => {
-      const url = $('#curl', el).value.replace(/\s+/g, '').trim();
-      if (/\/dev(\?|$)/.test(url)) return toast('Ese es el enlace de prueba (/dev). En el script ve a Implementar → Gestionar implementaciones, copia la URL que termina en /exec y agrégale ?k= con tu clave.');
-      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+[?&]k=\w{20,}/.test(url)) return toast('El enlace debe empezar por https://script.google.com y terminar con ?k=…');
-      const b = $('#cok', el); b.disabled = true; b.textContent = 'Probando…';
+      let raw = $('#curl', el).value.replace(/\s+/g, '');
+      let key = $('#ckey', el).value.replace(/\s+/g, '').replace(/^\??k=/, '');
+      const mk = raw.match(/[?&]k=(\w+)/); if (mk) { if (!key) key = mk[1]; raw = raw.replace(/[?&]k=\w+.*/, ''); }
+      raw = raw.replace(/[?#].*$/, '');
+      if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/(exec|dev)$/.test(raw)) return err('La URL debe ser como https://script.google.com/macros/s/…/exec');
+      if (/\/dev$/.test(raw)) return err('Esa es la URL de prueba (/dev). Copia la de la implementación activa, que termina en /exec.');
+      const id = raw.match(/macros\/s\/([\w-]+)\//)[1];
+      if (!/^\w{20,}$/.test(key)) return err('Pega la clave que muestra "instalar" en el registro de ejecución.');
+      const url = raw + '?k=' + key;
+      const b = $('#cok', el); b.disabled = true; b.textContent = 'Probando…'; $('#cerr', el).hidden = true;
       try {
         const r = await pedirCorreo(url + '&desde=' + Date.now());
-        if (!r || !r.ok) throw new Error(r && r.error === 'clave' ? 'La clave (?k=…) no coincide con la del script. Ejecuta "instalar" y copia la clave que aparece.' : 'Respuesta inesperada del script');
+        if (!r || !r.ok) throw new Error(r && r.error === 'clave' ? 'La clave no coincide con la del script. Ejecuta "instalar" y copia la clave que aparece.' : 'Respuesta inesperada del script');
         const dias = $('#cdes', el) ? +$('#cdes', el).value : null;
         const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
         setCorreo({ url, desde, last: 0, err: '' });
         closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
-      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; const box = $('#cerr', el); box.hidden = false; box.textContent = (e && e.message) || 'No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.'; }
+      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; err(((e && e.message) || 'No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.') + (id.length < 60 && /sesi/.test((e && e.message) || '') ? ' Además, el código de esa URL es corto, como el de la implementación de prueba: en Gestionar implementaciones elige la implementación activa con número de versión.' : '')); }
     };
     if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); closeSheet(); toast('Correo desconectado'); done && done(); };
   });
@@ -1923,8 +1933,9 @@ function instruccionesCorreo() {
       <li>Abre <b>script.google.com</b> con la cuenta de Gmail donde te llegan las alertas → <b>Nuevo proyecto</b>. Borra lo que trae, pega el código y guarda (ícono de disquete). Ponle de nombre "JyM correo".</li>
       <li><b>Implementar → Nueva implementación</b> → engranaje → <b>Aplicación web</b>. Ejecutar como: <b>Yo</b>. Quién tiene acceso: <b>Cualquier persona</b>. Toca <b>Implementar</b>.</li>
       <li>Google pide autorizar: elige tu cuenta. Como el script es tuyo y no está publicado, dirá "Google no verificó esta app": toca <b>Configuración avanzada → Ir a JyM correo</b> → <b>Permitir</b>.</li>
-      <li>Arriba, en la lista de funciones, elige <b>instalar</b> y toca <b>Ejecutar</b>. En el registro aparece tu enlace privado; cópialo completo. Debe terminar en <b>/exec?k=…</b>. Si dice <b>/dev?k=…</b>, copia la URL de <b>Implementar → Gestionar implementaciones</b> (termina en /exec) y pégale al final el <b>?k=…</b> del registro.</li>
-      <li>Vuelve aquí → <b>Conectar el correo</b> → pega el enlace.</li>
+      <li>Al terminar, Google muestra la <b>URL de la aplicación web</b> (termina en <b>/exec</b>). Cópiala. Si la cerraste, está en <b>Implementar → Gestionar implementaciones</b>, en la implementación activa (no en "Implementación de prueba").</li>
+      <li>Arriba, en la lista de funciones, elige <b>instalar</b> y toca <b>Ejecutar</b>. En el registro aparece tu <b>clave</b>.</li>
+      <li>Vuelve aquí → <b>Conectar el correo</b> → pega la URL y la clave.</li>
     </ol>
     <p class="hint">Activa en cada banco las alertas por correo de compras, transferencias y pagos. Si un banco usa un remitente distinto, crea en Gmail un filtro que le ponga la etiqueta <b>JyM</b> y también se leerá.</p>
     <button class="btn block" id="ccopy">Copiar código</button>
