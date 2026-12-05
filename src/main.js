@@ -1746,25 +1746,25 @@ async function importDetected() {
 const CORREO_KEY = 'jym.correo'; // enlace privado: solo en este celular, nunca en respaldos
 const correoCfg = () => { try { return JSON.parse(localStorage.getItem(CORREO_KEY)) || {}; } catch { return {}; } };
 const setCorreo = (c) => localStorage.setItem(CORREO_KEY, JSON.stringify(c));
+// Devuelve el JSON del script o lanza un Error con una explicación clara de lo que respondió Google
 async function pedirCorreo(url) {
-  let txt;
-  if (NATIVE) {
-    const r = await CapacitorHttp.get({ url, responseType: 'text' });
-    txt = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
-  } else txt = await (await fetch(url)).text();
-  try { return JSON.parse(txt); }
-  catch {
-    if (/\/dev(\?|$)/.test(url)) throw new Error('dev');
-    if (/accounts\.google|ServiceLogin|iniciar sesi/i.test(txt)) throw new Error('login');
-    throw new Error('html');
-  }
+  let status = 0, data;
+  try {
+    if (NATIVE) {
+      const r = await CapacitorHttp.get({ url, responseType: 'text', headers: { Accept: 'application/json' } });
+      status = r.status; data = r.data;
+    } else { const r = await fetch(url); status = r.status; data = await r.text(); }
+  } catch (e) { throw new Error('Sin conexión con Google (' + ((e && e.message) || 'error de red') + ')'); }
+  if (data && typeof data === 'object') return data;
+  const txt = String(data || '');
+  try { return JSON.parse(txt); } catch {}
+  if (/doGet/i.test(txt)) throw new Error('El script no tiene la función doGet: pega el código completo, guarda y crea una implementación nueva.');
+  if (/accounts\.google|ServiceLogin|Iniciar sesi|Sign in/i.test(txt)) throw new Error('Google pide iniciar sesión: en la implementación, "Quién tiene acceso" debe ser "Cualquier persona" (no "con cuenta de Google").');
+  if (/permiso|permission|autoriz|authoriz/i.test(txt)) throw new Error('El script no está autorizado: en el editor ejecuta "instalar" y acepta los permisos.');
+  if (status === 404) throw new Error('Google no encontró ese enlace (404). Copia de nuevo la URL que termina en /exec.');
+  const t = txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+  throw new Error(`Google respondió ${status || ''} ${t || 'sin datos'}`.trim());
 }
-const ERR_CORREO = {
-  dev: 'Ese enlace termina en /dev (es el de prueba). Usa el de la implementación, que termina en /exec, y agrégale ?k= con tu clave.',
-  login: 'Google pide iniciar sesión: la implementación no está como "Ejecutar como: Yo" y "Cualquier persona", o es el enlace /dev.',
-  html: 'El enlace respondió una página en vez de datos. Revisa que sea el de la implementación (/exec).',
-  clave: 'La clave del enlace no coincide. Ejecuta de nuevo "instalar" y copia el final ?k=… completo.',
-};
 let correoBusy = false;
 async function syncCorreo(force) {
   const c = correoCfg();
@@ -1782,7 +1782,7 @@ async function syncCorreo(force) {
     if (items.length) { save(); updateBadge(); if (tab === 'inicio' || tab === 'movs') render(); }
     return n;
   } catch (e) {
-    setCorreo({ ...c, last: Date.now(), err: ERR_CORREO[e && e.message] || 'Sin conexión o el enlace no respondió' });
+    setCorreo({ ...c, last: Date.now(), err: (e && e.message) || 'Sin conexión o el enlace no respondió' });
     return null;
   } finally { correoBusy = false; }
 }
@@ -1896,21 +1896,22 @@ function correoSheet(done) {
     <label class="f">Enlace del script<textarea id="curl" rows="3" placeholder="https://script.google.com/macros/s/…/exec?k=…">${esc(c.url || '')}</textarea></label>
     ${c.url ? '' : `<label class="f">¿Desde cuándo traer correos?<select id="cdes"><option value="0">Solo los nuevos, desde ahora</option><option value="1">Desde ayer</option><option value="3">Últimos 3 días</option><option value="7">Últimos 7 días</option></select></label>
     <p class="hint">Si ya registraste a mano los movimientos de esos días, elige "Solo los nuevos" para no repetirlos.</p>`}
+    <div class="verdict bad" id="cerr" hidden style="margin:0 0 10px;word-break:break-word"></div>
     <button class="btn block" id="cok">Probar y guardar</button>
     ${c.url ? '<button class="btn ghost block" id="coff" style="margin-top:8px">Desconectar</button>' : ''}`, (el) => {
     $('#cok', el).onclick = async () => {
-      const url = $('#curl', el).value.trim();
+      const url = $('#curl', el).value.replace(/\s+/g, '').trim();
       if (/\/dev(\?|$)/.test(url)) return toast('Ese es el enlace de prueba (/dev). En el script ve a Implementar → Gestionar implementaciones, copia la URL que termina en /exec y agrégale ?k= con tu clave.');
       if (!/^https:\/\/script\.google(usercontent)?\.com\/.+[?&]k=\w{20,}/.test(url)) return toast('El enlace debe empezar por https://script.google.com y terminar con ?k=…');
       const b = $('#cok', el); b.disabled = true; b.textContent = 'Probando…';
       try {
         const r = await pedirCorreo(url + '&desde=' + Date.now());
-        if (!r || !r.ok) throw new Error(r && r.error);
+        if (!r || !r.ok) throw new Error(r && r.error === 'clave' ? 'La clave (?k=…) no coincide con la del script. Ejecuta "instalar" y copia la clave que aparece.' : 'Respuesta inesperada del script');
         const dias = $('#cdes', el) ? +$('#cdes', el).value : null;
         const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
         setCorreo({ url, desde, last: 0, err: '' });
         closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
-      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; const m = ERR_CORREO[e && e.message]; if (m) alert(m); else toast('No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.'); }
+      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; const box = $('#cerr', el); box.hidden = false; box.textContent = (e && e.message) || 'No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.'; }
     };
     if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); closeSheet(); toast('Correo desconectado'); done && done(); };
   });
