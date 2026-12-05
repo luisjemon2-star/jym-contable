@@ -44,6 +44,12 @@ function instalar() {
     Logger.log('?k=' + clave);
     return;
   }
+  if (/\/dev$/.test(url)) {
+    Logger.log('Google devolvió el enlace de prueba (/dev), que no sirve para la app.');
+    Logger.log('Ve a Implementar → Gestionar implementaciones, copia la "URL de la aplicación web" (termina en /exec) y agrégale al final:');
+    Logger.log('?k=' + clave);
+    return;
+  }
   Logger.log('Tu enlace privado para JyM Contable (no lo compartas):');
   Logger.log(url + '?k=' + clave);
 }

@@ -1900,6 +1900,7 @@ function correoSheet(done) {
     ${c.url ? '<button class="btn ghost block" id="coff" style="margin-top:8px">Desconectar</button>' : ''}`, (el) => {
     $('#cok', el).onclick = async () => {
       const url = $('#curl', el).value.trim();
+      if (/\/dev(\?|$)/.test(url)) return toast('Ese es el enlace de prueba (/dev). En el script ve a Implementar → Gestionar implementaciones, copia la URL que termina en /exec y agrégale ?k= con tu clave.');
       if (!/^https:\/\/script\.google(usercontent)?\.com\/.+[?&]k=\w{20,}/.test(url)) return toast('El enlace debe empezar por https://script.google.com y terminar con ?k=…');
       const b = $('#cok', el); b.disabled = true; b.textContent = 'Probando…';
       try {
