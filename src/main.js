@@ -1747,12 +1747,24 @@ const CORREO_KEY = 'jym.correo'; // enlace privado: solo en este celular, nunca 
 const correoCfg = () => { try { return JSON.parse(localStorage.getItem(CORREO_KEY)) || {}; } catch { return {}; } };
 const setCorreo = (c) => localStorage.setItem(CORREO_KEY, JSON.stringify(c));
 async function pedirCorreo(url) {
+  let txt;
   if (NATIVE) {
-    const r = await CapacitorHttp.get({ url, responseType: 'json' });
-    return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+    const r = await CapacitorHttp.get({ url, responseType: 'text' });
+    txt = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
+  } else txt = await (await fetch(url)).text();
+  try { return JSON.parse(txt); }
+  catch {
+    if (/\/dev(\?|$)/.test(url)) throw new Error('dev');
+    if (/accounts\.google|ServiceLogin|iniciar sesi/i.test(txt)) throw new Error('login');
+    throw new Error('html');
   }
-  const r = await fetch(url); return r.json();
 }
+const ERR_CORREO = {
+  dev: 'Ese enlace termina en /dev (es el de prueba). Usa el de la implementación, que termina en /exec, y agrégale ?k= con tu clave.',
+  login: 'Google pide iniciar sesión: la implementación no está como "Ejecutar como: Yo" y "Cualquier persona", o es el enlace /dev.',
+  html: 'El enlace respondió una página en vez de datos. Revisa que sea el de la implementación (/exec).',
+  clave: 'La clave del enlace no coincide. Ejecuta de nuevo "instalar" y copia el final ?k=… completo.',
+};
 let correoBusy = false;
 async function syncCorreo(force) {
   const c = correoCfg();
@@ -1769,8 +1781,8 @@ async function syncCorreo(force) {
     setCorreo({ ...c, desde, last: Date.now(), err: '' });
     if (items.length) { save(); updateBadge(); if (tab === 'inicio' || tab === 'movs') render(); }
     return n;
-  } catch {
-    setCorreo({ ...c, last: Date.now(), err: 'Sin conexión o el enlace no respondió' });
+  } catch (e) {
+    setCorreo({ ...c, last: Date.now(), err: ERR_CORREO[e && e.message] || 'Sin conexión o el enlace no respondió' });
     return null;
   } finally { correoBusy = false; }
 }
@@ -1897,7 +1909,7 @@ function correoSheet(done) {
         const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
         setCorreo({ url, desde, last: 0, err: '' });
         closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
-      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; toast(e && e.message === 'clave' ? 'La clave del enlace no coincide' : 'No se pudo conectar. Revisa el enlace y que la implementación sea para "Cualquier persona".'); }
+      } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; const m = ERR_CORREO[e && e.message]; if (m) alert(m); else toast('No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.'); }
     };
     if ($('#coff', el)) $('#coff', el).onclick = () => { if (!confirm('¿Desconectar el correo? Los movimientos ya traídos se conservan.')) return; localStorage.removeItem(CORREO_KEY); closeSheet(); toast('Correo desconectado'); done && done(); };
   });
@@ -1909,7 +1921,7 @@ function instruccionesCorreo() {
       <li>Abre <b>script.google.com</b> con la cuenta de Gmail donde te llegan las alertas → <b>Nuevo proyecto</b>. Borra lo que trae, pega el código y guarda (ícono de disquete). Ponle de nombre "JyM correo".</li>
       <li><b>Implementar → Nueva implementación</b> → engranaje → <b>Aplicación web</b>. Ejecutar como: <b>Yo</b>. Quién tiene acceso: <b>Cualquier persona</b>. Toca <b>Implementar</b>.</li>
       <li>Google pide autorizar: elige tu cuenta. Como el script es tuyo y no está publicado, dirá "Google no verificó esta app": toca <b>Configuración avanzada → Ir a JyM correo</b> → <b>Permitir</b>.</li>
-      <li>Arriba, en la lista de funciones, elige <b>instalar</b> y toca <b>Ejecutar</b>. En el registro aparece tu enlace privado; cópialo completo.</li>
+      <li>Arriba, en la lista de funciones, elige <b>instalar</b> y toca <b>Ejecutar</b>. En el registro aparece tu enlace privado; cópialo completo. Debe terminar en <b>/exec?k=…</b>. Si dice <b>/dev?k=…</b>, copia la URL de <b>Implementar → Gestionar implementaciones</b> (termina en /exec) y pégale al final el <b>?k=…</b> del registro.</li>
       <li>Vuelve aquí → <b>Conectar el correo</b> → pega el enlace.</li>
     </ol>
     <p class="hint">Activa en cada banco las alertas por correo de compras, transferencias y pagos. Si un banco usa un remitente distinto, crea en Gmail un filtro que le ponga la etiqueta <b>JyM</b> y también se leerá.</p>
