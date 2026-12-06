@@ -368,3 +368,15 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .gmf-o.on { border-color: var(--cobalt); background: var(--cobalt-soft); }
 .gbar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 6px 0 4px; }
 .gbar i { display: block; height: 100%; border-radius: 4px; background: var(--cobalt); min-width: 4px; }
+
+/* Leer facturas */
+.top-act { display: flex; align-items: center; gap: 8px; flex: none; }
+.scan-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--ink); color: var(--paper); display: flex; align-items: center; justify-content: center; flex: none; }
+.scan-btn svg, .wscan svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wwrap { flex: 0 0 74%; max-width: 300px; position: relative; scroll-snap-align: start; }
+.wwrap > .wcard { width: 100%; max-width: none; flex: none; }
+.wscan { position: absolute; bottom: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(22,32,58,.42); color: #fff; display: flex; align-items: center; justify-content: center; z-index: 2; backdrop-filter: blur(4px); }
+.wwrap .wcard > div:last-child { padding-right: 50px; }
+.wcard.cash::after { content: none; }
+.hero-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; display: block; }
+.hero .split .hero-link { display: flex; flex-direction: column; }

@@ -45,10 +45,38 @@ export function parseQrDian(texto) {
     numero: kv.numfac || kv.numds || kv.numdoc || '',
     comercio: '',
     cufe,
+    items: [],
   };
 }
 
-// Texto de una foto (OCR): busca el total, el IVA, el NIT, la fecha y el nombre del comercio
+// Productos de la factura (solo vienen en la foto; el QR de la DIAN no los trae).
+// Toma las líneas con texto entre el encabezado y el subtotal/total, sin códigos, cantidades ni precios.
+const ENCABEZADO = /\bnit\b|factura|fecha|resoluci|direcci|\btel|cliente|\bc\.?c\.?\b|caja|cajer|vendedor|\bhora\b|r[ée]gimen|www|@|descripci|cant\b|cantidad|v\/?r\.?\s*unit|valor\s*unit|art[ií]culo|producto|c[oó]digo|prefijo|autoriza|responsable|actividad|pos\b|terminal|mesa|mesero|atendid/i;
+const PIE = /sub\s*-?\s*total|total|\biva\b|base\s*grav|impo\s*consumo|\binc\b|efectivo|cambio|tarjeta|recibido|propina|descuento|forma\s*de\s*pago|medio\s*de\s*pago|cufe|gracias/i;
+export function parseItems(texto) {
+  const lineas = String(texto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let fin = lineas.findIndex((l) => PIE.test(l));
+  if (fin < 0) fin = lineas.length;
+  let ini = 0;
+  for (let i = 0; i < fin; i++) if (ENCABEZADO.test(lineas[i])) ini = i + 1;
+  if (ini === 0) ini = Math.min(1, fin); // la primera línea suele ser el nombre del comercio
+  const out = [];
+  for (const l0 of lineas.slice(ini, fin)) {
+    if (ENCABEZADO.test(l0)) continue;
+    let l = l0
+      .replace(/\$?\s?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\s*[A-Z]?$/g, '') // precio al final
+      .replace(/^\s*[\d.,]+\s*(x|und|un|uds|kg|gr|lt)?\.?\s+/i, '') // cantidad o código al inicio
+      .replace(/^\d{4,}\s*/, '') // código de barras
+      .replace(/\s+\d+(?:[.,]\d+)?\s*%?$/, '') // cantidad o % al final
+      .replace(/[*#|_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if ((l.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]/g) || []).length < 3) continue;
+    l = l.charAt(0).toUpperCase() + l.slice(1).toLowerCase();
+    if (!out.some((x) => x.toLowerCase() === l.toLowerCase())) out.push(l);
+  }
+  return out.slice(0, 8);
+}
+
+// Texto de una foto (OCR): busca el total, el IVA, el NIT, la fecha, el nombre del comercio y los productos
 export function parseTextoFactura(texto) {
   const t = String(texto || '');
   const lineas = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -85,9 +113,16 @@ export function parseTextoFactura(texto) {
     numero: numero.replace(/\s/g, ''),
     comercio,
     cufe: ((t.match(/CUFE\s*[:#]?\s*([0-9a-f]{40,})/i) || [])[1] || ''),
+    items: parseItems(t),
   };
 }
 
 export function parseFactura(texto) {
   return parseQrDian(texto) || parseTextoFactura(texto);
+}
+
+// Detalle del movimiento: número de factura y productos
+export function detalleFactura(f) {
+  const prod = (f.items || []).join(', ');
+  return [f.numero && 'Factura ' + f.numero, prod].filter(Boolean).join(' · ');
 }
