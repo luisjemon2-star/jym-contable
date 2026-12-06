@@ -6,6 +6,19 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.provider.MediaStore;
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import java.io.File;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.nfc.tech.IsoDep;
@@ -49,6 +62,65 @@ public class JymPlugin extends Plugin {
             JSObject d = new JSObject();
             d.put("id", launchDetect);
             notifyListeners("detectTap", d, true);
+        }
+    }
+
+    // ---------- Leer facturas ----------
+    /** Código QR de la factura electrónica, con el lector de Google (no necesita permiso de cámara). */
+    @PluginMethod
+    public void scanQr(PluginCall call) {
+        try {
+            GmsBarcodeScannerOptions opts = new GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_PDF417, Barcode.FORMAT_DATA_MATRIX)
+                .enableAutoZoom()
+                .build();
+            GmsBarcodeScanner sc = GmsBarcodeScanning.getClient(getActivity(), opts);
+            sc.startScan()
+                .addOnSuccessListener(b -> {
+                    JSObject r = new JSObject();
+                    r.put("text", b.getRawValue() == null ? "" : b.getRawValue());
+                    call.resolve(r);
+                })
+                .addOnCanceledListener(() -> call.reject("Cancelado", "cancel"))
+                .addOnFailureListener(e -> call.reject(String.valueOf(e.getMessage()), "error"));
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()), "error");
+        }
+    }
+
+    private Uri fotoUri;
+
+    /** Foto de la factura con la cámara del celular; el texto se reconoce en el celular (ML Kit). */
+    @PluginMethod
+    public void scanFoto(PluginCall call) {
+        try {
+            File f = new File(getContext().getCacheDir(), "factura.jpg");
+            fotoUri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, fotoUri);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(call, i, "fotoResult");
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()), "error");
+        }
+    }
+
+    @ActivityCallback
+    private void fotoResult(PluginCall call, ActivityResult res) {
+        if (call == null) return;
+        if (res.getResultCode() != Activity.RESULT_OK) { call.reject("Cancelado", "cancel"); return; }
+        try {
+            InputImage img = InputImage.fromFilePath(getContext(), fotoUri);
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img)
+                .addOnSuccessListener(t -> {
+                    JSObject r = new JSObject();
+                    r.put("text", t.getText());
+                    call.resolve(r);
+                    try { new File(getContext().getCacheDir(), "factura.jpg").delete(); } catch (Exception ignored) {}
+                })
+                .addOnFailureListener(e -> call.reject(String.valueOf(e.getMessage()), "error"));
+        } catch (Exception e) {
+            call.reject(String.valueOf(e.getMessage()), "error");
         }
     }
 

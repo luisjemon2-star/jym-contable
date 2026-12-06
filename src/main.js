@@ -150,11 +150,19 @@ function render() {
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), 2600); }
 
 // ---------- Hoja inferior ----------
+// Al redibujar el mismo formulario (mismo título) se conserva la posición: no vuelve arriba ni al primer campo
 function openSheet(html, mount) {
-  $('#sheet').innerHTML = html; $('#sheetWrap').hidden = false;
-  $('#sheet').scrollTop = 0;
-  mount && mount($('#sheet'));
+  const sh = $('#sheet'), abierta = !$('#sheetWrap').hidden;
+  const tituloAntes = abierta ? ((sh.querySelector('h3') || {}).textContent || '') : null;
+  const scroll = sh.scrollTop;
+  sh.innerHTML = html; $('#sheetWrap').hidden = false;
+  const mismo = abierta && tituloAntes === ((sh.querySelector('h3') || {}).textContent || '');
+  sh.scrollTop = mismo ? scroll : 0;
+  sheetRedibujo = mismo;
+  mount && mount(sh);
+  if (mismo) sh.scrollTop = scroll;
 }
+let sheetRedibujo = false;
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheetWrap .scrim').addEventListener('click', closeSheet);
 
@@ -538,7 +546,7 @@ function renderHome() {
     </section>
     <div class="wallet">${bal.map(walletCard).join('')}</div>
     ${pend.length ? `<section class="sec"><div class="sec-h"><h2>Facturas por confirmar</h2><button class="link" data-go="prog">Ver todas</button></div>${pend.slice(0, 3).map(billCard).join('')}</section>` : ''}
-    <section class="sec"><div class="sec-h"><h2>Resultado del periodo</h2><button class="link" data-go="mas">Estado de resultados</button></div>
+    <section class="sec"><div class="sec-h"><h2>Resultado del periodo</h2><button class="link" data-inf-go="pyg">Estado de resultados</button></div>
       <div class="flow">
         <div><div class="k">Ingresos</div><div class="q num" style="color:var(--in)">${money(p.ingresos)}</div><div class="meter"><i style="width:${(p.ingresos / mx * 100).toFixed(0)}%;background:var(--in)"></i></div></div>
         <div><div class="k">Costos y gastos</div><div class="q num" style="color:var(--out)">${money(egresos)}</div><div class="meter"><i style="width:${(egresos / mx * 100).toFixed(0)}%;background:var(--out)"></i></div></div>
@@ -773,7 +781,7 @@ function movForm(m0, pl0, e0, pre) {
       if (detId) marcarDetectado(detId, m.id);
       save(); closeSheet(); render(); toast(m0 ? 'Cambios guardados' : 'Movimiento registrado');
     };
-    const fn = $('#fn', el); if (!m0) setTimeout(() => fn.focus(), 250);
+    const fn = $('#fn', el); if (!m0 && !sheetRedibujo) setTimeout(() => fn.focus(), 250);
   };
   const rerender = () => openSheet(html(), mount);
   rerender();
@@ -1657,7 +1665,7 @@ function compraActivoForm(pre = {}) {
       save(); closeSheet(); render();
       toast(ppe ? `${c.nombre} quedó en tu balance · depreciación ${money((c.valor - c.residual) / Math.max(1, Math.round(c.anios * 12)))} al mes` : 'Activo registrado');
     };
-    setTimeout(() => { const f = $('#cn', el) || $('#cv', el); if (f && !f.value) f.focus(); }, 250);
+    if (!sheetRedibujo) setTimeout(() => { const f = $('#cn', el) || $('#cv', el); if (f && !f.value) f.focus(); }, 250);
   };
   openSheet(html(), mount);
 }

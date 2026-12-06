@@ -58,6 +58,8 @@ dependencies {
     implementation "com.sun.mail:android-mail:1.6.7"
     implementation "com.sun.mail:android-activation:1.6.7"
     implementation "androidx.security:security-crypto:1.1.0-alpha06"
+    implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
+    implementation "com.google.android.gms:play-services-mlkit-text-recognition:19.0.1"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
