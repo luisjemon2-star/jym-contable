@@ -2,8 +2,15 @@
   "appId": "co.jym.contable",
   "appName": "JyM Contable",
   "webDir": "dist",
-  "android": { "allowMixedContent": false },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#16203A"
+  },
   "plugins": {
-    "LocalNotifications": { "smallIcon": "ic_stat_jym", "iconColor": "#2F49D1" }
-  }
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_jym",
+      "iconColor": "#2F49D1"
+    }
+  },
+  "backgroundColor": "#16203A"
 }

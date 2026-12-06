@@ -45,13 +45,17 @@ export const DEFAULT_ACCOUNTS = [
   { name: 'TC BBVA *1140', type: 'tc', cupo: 1200000, corte: 30, pago: 15, usar: 'Del 1 al 14', color: '#0ea5e9' },
 ];
 
-// 4x1000: mismas reglas de la columna Q del Excel
+// 4x1000: se cobra en los pagos desde cuentas marcadas "cobra 4x1000" (a.gmf). Los avances de TC y los ingresos no lo pagan.
+let _gmf = null;
+export function setGmfAccounts(accounts) {
+  _gmf = new Set((accounts || []).filter((a) => a.gmf).map((a) => U(a.name)));
+}
 export function calcGMF(m) {
   const e = U(m.e), d = U(m.d), g = U(m.g);
-  if (e === 'AVANCE TC BBVA *1140' || e === 'AVANCE TC BBVA *3456') return 0;
+  if (e.startsWith('AVANCE TC')) return 0;
   if (d === 'INGRESO') return 0;
-  if (g === U('Cta Aho BBVA *1927') || g === 'LULOBANK') return Math.round((+m.n || 0) * 0.004 * 100) / 100;
-  return 0;
+  const cobra = _gmf ? _gmf.has(g) : (g === U('Cta Aho BBVA *1927') || g === 'LULOBANK');
+  return cobra ? Math.round((+m.n || 0) * 0.004 * 100) / 100 : 0;
 }
 export function totalOf(m) {
   return (+m.n || 0) + (+m.o || 0) + (+m.p || 0) + (+m.q || 0) + (+m.r || 0);

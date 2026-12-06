@@ -14,7 +14,7 @@ import { Browser } from '@capacitor/browser';
 import {
   DEFAULT_ACCOUNTS, balances, pyg, cartera, calcGMF, totalOf, addMonths, frecMonths, PD, CAUS, CART,
   pagoPasivos, reporteDiario, reporteAnual, presupuestoMes, setPresupuesto, quincenas,
-  AJUSTE, ANT_REC, ANT_ENT, MED_ANT_CLI, MED_ANT_PRO, CLASES, defaultParams, setParams, claseDe,
+  AJUSTE, ANT_REC, ANT_ENT, MED_ANT_CLI, MED_ANT_PRO, CLASES, defaultParams, setParams, claseDe, setGmfAccounts,
   anticipos, depreciacion, situacion, pygComparativo, comprasSinFicha, PPE_GRUPO,
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
@@ -55,11 +55,15 @@ function applyTheme() {
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = dark ? '#10152A' : '#EEF1F6';
 }
 mq.addEventListener?.('change', applyTheme);
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(S));
+  try { localStorage.setItem('jym.nombre', ((S.settings && S.settings.nombre) || '').trim().split(/\s+/)[0] || ''); } catch {}
+  setGmfAccounts(S.accounts);
+}
 function initData(seed) {
   S = {
     movs: seed.movs || [], terceros: seed.terceros || [], conceptos: seed.conceptos || {},
-    accounts: seed.accounts || DEFAULT_ACCOUNTS, programados: seed.programados || [],
+    accounts: seed.accounts || (seed.movs && seed.movs.length ? DEFAULT_ACCOUNTS : [{ name: 'EFECTIVO', type: 'bank', sub: 'efectivo', num: '', color: '#0E9F6E' }]), programados: seed.programados || [],
     presupuesto: seed.presupuesto || { items: [], ingresos: {}, reparto: [0.5, 0.3, 0.2] },
     settings: seed.settings || { desde: firstOfMonth(today()), hasta: lastOfMonth(today()), nombre: '' },
     params: seed.params, activos: seed.activos || [], cierres: seed.cierres || {}, paquetes: seed.paquetes || [],
@@ -93,7 +97,12 @@ function migrate() {
   }
   for (const [n, sentido] of [[MED_ANT_CLI, 'cliente'], [MED_ANT_PRO, 'proveedor']])
     if (!S.accounts.some((a) => a.name === n)) S.accounts.push({ name: n, type: 'anticipo', sentido, color: '#8A93A8', sistema: true });
-  setParams(S.params);
+  // 4x1000 por cuenta: datos anteriores lo tenían fijo por nombre de cuenta
+  if (!S.settings.gmfMigrado) {
+    for (const a of S.accounts) if (a.type === 'bank' && a.gmf == null && /BBVA \*19[12]7|^LULOBANK$/i.test(a.name)) a.gmf = true;
+    S.settings.gmfMigrado = true;
+  }
+  setParams(S.params); setGmfAccounts(S.accounts);
 }
 
 // ---------- Clasificación visual de un movimiento ----------
@@ -123,7 +132,8 @@ $$('#tabbar [data-tab]').forEach((b) => b.addEventListener('click', () => { if (
 $('#fab').addEventListener('click', () => S && movForm());
 
 function render() {
-  if (!S) return renderWelcome();
+  if (!S || W) return renderWelcome();
+  $('#app').classList.remove('onb-host');
   $('#tabbar').hidden = false;
   ({ inicio: renderHome, movs: renderMovs, prog: renderProg, mas: renderMas }[tab] || renderHome)();
   updateBadge();
@@ -139,18 +149,210 @@ function openSheet(html, mount) {
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheetWrap .scrim').addEventListener('click', closeSheet);
 
-// ---------- Bienvenida / importación ----------
+// ---------- Bienvenida para usuarios nuevos ----------
+// Paso a paso: nombre y fecha, cuentas y tarjetas con su saldo, categorías, correo y seguridad.
+// Los datos se crean al terminar las categorías; correo y seguridad usan las mismas funciones de Ajustes.
+const BANCOS_OB = ['Bancolombia', 'BBVA', 'Davivienda', 'Banco de Bogotá', 'Nequi', 'Daviplata', 'Nu', 'Lulo Bank', 'Banco de Occidente', 'Banco Popular', 'AV Villas', 'Colpatria', 'Itaú', 'Falabella', 'Caja Social', 'RappiPay'];
+const BILLETERAS = new Set(['Nequi', 'Daviplata', 'RappiPay', 'Movii', 'Dale']);
+const CATS_OB = [
+  ['HOGAR', 'Hogar', ['ARRIENDO', 'MERCADO', 'ASEO'], true],
+  ['SERVICIOS_PUBLICOS', 'Servicios', ['ENERGIA', 'AGUA', 'GAS', 'INTERNET', 'CELULAR'], true],
+  ['TRANSPORTE', 'Transporte', ['GASOLINA', 'BUS', 'TAXI', 'PARQUEADERO'], true],
+  ['COMIDA_FUERA', 'Comida fuera', ['RESTAURANTES', 'DOMICILIOS', 'CAFE'], true],
+  ['SALUD_Y_CUIDADO', 'Salud y cuidado', ['MEDICAMENTOS', 'MEDICO', 'PELUQUERIA'], true],
+  ['DIVERSION', 'Diversión', ['SALIDAS', 'SUSCRIPCIONES', 'DEPORTE'], false],
+  ['EDUCACION', 'Educación', ['MATRICULA', 'CURSOS', 'LIBROS'], false],
+];
+const ING_OB = ['SALARIO', 'HONORARIOS', 'VENTAS'];
+let W = null; // estado de la bienvenida
+const cap = (x) => x.charAt(0) + x.slice(1).toLowerCase();
 function renderWelcome() {
   $('#tabbar').hidden = true;
-  $('#app').innerHTML = `<div class="welcome">
-    <img src="/icon.svg" alt="" />
-    <h1>Tu contabilidad, en el bolsillo.</h1>
-    <p style="color:var(--ink-2);margin:0 0 26px">Carga el archivo de datos que exportamos de tu Excel <b>JyM Contables</b> para empezar con tus saldos, movimientos y terceros.</p>
-    <button class="btn block" id="imp">Cargar archivo de datos</button>
-    <button class="btn ghost block" id="blank" style="margin-top:10px">Empezar sin datos</button>
-    <p class="hint" style="text-align:center;margin-top:18px">Versión ${VERSION}</p></div>`;
-  $('#imp').onclick = () => pickFile((seed) => { initData(seed); applyTheme(); afterDataChange(); toast('Datos cargados'); go('inicio'); });
-  $('#blank').onclick = () => { initData({}); afterDataChange(); go('inicio'); };
+  if (!W) W = { paso: 0, nombre: '', fecha: firstOfMonth(today()), cuentas: [{ name: 'EFECTIVO', type: 'bank', sub: 'efectivo', color: '#0E9F6E', saldo: 0 }], cats: Object.fromEntries(CATS_OB.map((c) => [c[0], c[3]])), ing: true };
+  renderOnb();
+}
+const onbTop = (n) => `<div class="onb-top"><button class="icon-btn" id="obBack" aria-label="Atrás"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><span>Paso ${n} de 5</span></div>
+  <div class="onb-prog">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
+function cuentaRow(c, i) {
+  const deuda = c.type === 'tc' ? Math.max(0, c.deuda || 0) : 0;
+  const sk = c.skin ? ` skin skin-${c.skin}` : '';
+  return `<button class="onb-acc" data-ac="${i}"><span class="wcard mini${sk}${SKIN_OSCURO.has(c.skin) ? ' dark' : ''}" style="--c:${c.color};width:46px;flex:none"></span>
+    <span class="t"><b>${esc(c.name === 'EFECTIVO' ? 'Efectivo' : c.name)}</b><span>${c.type === 'tc' ? `Tarjeta de crédito${c.pago ? ' · paga el ' + c.pago : ''}` : c.sub === 'efectivo' ? 'Lo que tienes en la billetera' : BILLETERAS.has(c.banco) ? 'Billetera digital' : c.sub === 'corriente' ? 'Cuenta corriente' : 'Cuenta de ahorros'}</span></span>
+    <span class="v num ${c.type === 'tc' ? 'out' : ''}">${c.type === 'tc' ? 'Debes ' + money(deuda) : money(c.saldo || 0)}</span></button>`;
+}
+function renderOnb() {
+  const app = $('#app'), w = W;
+  app.className = 'onb-host';
+  if (w.paso === 0) {
+    app.innerHTML = `<div class="onb onb-dark">
+      <div class="onb-brand"><span class="onb-logo">JyM</span><span>JyM Contable</span></div>
+      <div class="onb-art" aria-hidden="true"><i class="skin-azul-diagonal"></i><i class="skin-oro"></i></div>
+      <div class="onb-grow"></div>
+      <h1>Tus cuentas claras, en tu celular.</h1>
+      <p class="lead">Registra lo que gastas y recibes, mira cuánto debes en tus tarjetas y sabe cómo vas cada mes.</p>
+      <ul class="onb-points"><li>Registra un gasto en segundos</li><li>Los correos de tu banco se anotan solos</li><li>Tus datos no salen de tu celular</li></ul>
+      <button class="btn block big" id="obGo">Empezar</button>
+      <button class="btn ghost block onb-link" id="obImp">Ya tengo un respaldo</button>
+      <p class="onb-ver">Versión ${VERSION}</p></div>`;
+    $('#obGo').onclick = () => { w.paso = 1; renderOnb(); };
+    $('#obImp').onclick = () => pickFile((seed) => { initData(seed); W = null; applyTheme(); afterDataChange(); toast('Respaldo cargado'); go('inicio'); });
+    return;
+  }
+  if (w.paso === 1) {
+    app.innerHTML = `<div class="onb">${onbTop(1)}
+      <h2>¿Cómo te llamas?</h2><p class="lead">Así te saludamos y reconocemos cuando te pasas plata entre tus propias cuentas.</p>
+      <label class="f"><span>Tu nombre completo</span><input id="obN" value="${esc(w.nombre)}" placeholder="Ej: Ana María Gómez" autocomplete="name"><span class="hint">Como aparece en tu banco. Así una transferencia tuya a ti mismo queda como traslado y no como ingreso.</span></label>
+      <label class="f"><span>¿Desde qué fecha llevas tus cuentas?</span><input id="obF" type="date" value="${w.fecha}" max="${today()}"><span class="hint">Los saldos del siguiente paso serán los de esta fecha.</span></label>
+      <div class="onb-grow"></div><button class="btn block big" id="obNext">Continuar</button></div>`;
+    $('#obNext').onclick = () => {
+      w.nombre = $('#obN').value.trim().replace(/\s+/g, ' '); w.fecha = $('#obF').value || firstOfMonth(today());
+      if (w.nombre.length < 2) return toast('Escribe tu nombre');
+      w.paso = 2; renderOnb();
+    };
+  } else if (w.paso === 2) {
+    const tiene = w.cuentas.filter((c) => c.type !== 'tc').reduce((a, c) => a + (+c.saldo || 0), 0);
+    const debe = w.cuentas.filter((c) => c.type === 'tc').reduce((a, c) => a + Math.max(0, +c.deuda || 0), 0);
+    app.innerHTML = `<div class="onb">${onbTop(2)}
+      <h2>¿Dónde tienes tu plata?</h2><p class="lead">Agrega tus cuentas, billeteras y tarjetas con el saldo que tenían el ${fdate(w.fecha, true)}. Toca una para cambiarla.</p>
+      <div class="onb-list">${w.cuentas.map(cuentaRow).join('')}</div>
+      <div class="onb-add"><button id="obAddC"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Cuenta o billetera</button><button id="obAddT"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Tarjeta de crédito</button></div>
+      <p class="hint" style="margin-top:12px">Tienes en total <b>${money(tiene)}</b>${debe ? ` y debes <b style="color:var(--out)">${money(debe)}</b>` : ''}.</p>
+      <div class="onb-grow"></div><button class="btn block big" id="obNext">Continuar</button></div>`;
+    $$('[data-ac]').forEach((b) => (b.onclick = () => cuentaOnbSheet(+b.dataset.ac)));
+    $('#obAddC').onclick = () => cuentaOnbSheet(-1, 'bank');
+    $('#obAddT').onclick = () => cuentaOnbSheet(-1, 'tc');
+    $('#obNext').onclick = () => { w.paso = 3; renderOnb(); };
+  } else if (w.paso === 3) {
+    const row = (id, label, items, on) => `<label class="onb-cat"><input type="checkbox" data-cat="${id}" ${on ? 'checked' : ''}><span class="t"><b>${label}</b><span>${items.map(cap).join(', ')}</span></span></label>`;
+    app.innerHTML = `<div class="onb">${onbTop(3)}
+      <h2>¿En qué se te va la plata?</h2><p class="lead">Una lista para empezar. Quita lo que no uses; después puedes cambiarla en Ajustes.</p>
+      <div class="onb-sec">Gastos</div><div class="onb-cats">${CATS_OB.map(([id, l, it]) => row(id, l, it, w.cats[id])).join('')}</div>
+      <div class="onb-sec">Ingresos</div><div class="onb-cats">${row('ING', 'Trabajo', ING_OB, w.ing)}</div>
+      <div class="onb-grow"></div><button class="btn block big" id="obNext">Crear mi contabilidad</button></div>`;
+    $$('[data-cat]').forEach((c) => (c.onchange = () => { if (c.dataset.cat === 'ING') w.ing = c.checked; else w.cats[c.dataset.cat] = c.checked; }));
+    $('#obNext').onclick = () => { crearDatosOnb(); w.paso = 4; renderOnb(); };
+  } else if (w.paso === 4) {
+    const c = correoCfg(), on = conCorreo(c);
+    app.innerHTML = `<div class="onb">${onbTop(4)}
+      <h2>Que tus bancos te avisen</h2><p class="lead">Conecta el correo donde te llegan las alertas. Cada pago o plata que recibas aparece lista para anotar.</p>
+      <div class="onb-notif" aria-hidden="true"><span class="onb-logo sm">JyM</span><span class="t"><b>Te llegó $120.000 · Nequi</b><span>Toca para clasificarlo</span></span><span class="ahora">ahora</span></div>
+      ${on ? `<div class="verdict good">Correo conectado: <b>${esc(c.email || 'script de Google')}</b></div>` : `<p class="hint">Necesitas una contraseña de aplicación de tu correo. Te explicamos cómo crearla en el siguiente paso.${NATIVE ? '' : ' Esta opción funciona en la app instalada en el celular.'}</p>`}
+      <div class="onb-grow"></div>
+      ${on ? '<button class="btn block big" id="obNext">Continuar</button>' : '<button class="btn block big" id="obMail">Conectar correo</button><button class="btn ghost block onb-link" id="obNext">Ahora no</button>'}</div>`;
+    if ($('#obMail')) $('#obMail').onclick = () => mailSheet();
+    $('#obNext').onclick = () => { w.paso = 5; renderOnb(); };
+  } else if (w.paso === 5) {
+    app.innerHTML = `<div class="onb">${onbTop(5)}
+      <h2>Protege tus cuentas</h2><p class="lead">Tu información financiera es solo tuya. Pide una clave cada vez que abras JyM.</p>
+      <div id="obSeg"></div>
+      <div class="onb-grow"></div><button class="btn block big" id="obNext">Continuar</button></div>`;
+    renderSeguridad($('#obSeg'));
+    $('#obNext').onclick = () => { w.paso = 6; renderOnb(); };
+  } else {
+    const nc = w.cuentas.length, ng = CATS_OB.filter((c) => w.cats[c[0]]).length;
+    const tiene = w.cuentas.filter((c) => c.type !== 'tc').reduce((a, c) => a + (+c.saldo || 0), 0);
+    const debe = w.cuentas.filter((c) => c.type === 'tc').reduce((a, c) => a + Math.max(0, +c.deuda || 0), 0);
+    const c = correoCfg(), lk = lockCfg();
+    const item = (t, s2) => `<li><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg><span><b>${t}</b><span>${s2}</span></span></li>`;
+    app.innerHTML = `<div class="onb onb-dark">
+      <span class="onb-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>
+      <h1>¡Listo, ${esc(w.nombre.split(' ')[0])}!</h1>
+      <p class="lead">Tu contabilidad ya está armada. Esto es lo que dejaste listo:</p>
+      <ul class="onb-done">
+        ${item(`${nc} ${nc === 1 ? 'cuenta' : 'cuentas y tarjetas'}`, `Tienes ${money(tiene)}${debe ? ` y debes ${money(debe)}` : ''}`)}
+        ${item(`${ng} grupos de gastos${w.ing ? ' y 1 de ingresos' : ''}`, 'Puedes cambiarlos en Ajustes')}
+        ${conCorreo(c) ? item('Correo conectado', esc(c.email || 'Script de Google')) : item('Correo sin conectar', 'Puedes conectarlo en Ajustes → Avisos de tus bancos')}
+        ${lk.on ? item('App protegida', lk.bio ? 'PIN y huella o rostro' : 'Con PIN') : item('App sin bloqueo', 'Puedes activarlo en Ajustes → Seguridad')}
+      </ul>
+      <div class="onb-tip"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Anota tu primer gasto con el botón <b>+</b> de abajo. Toma menos de 10 segundos.</span></div>
+      <div class="onb-grow"></div><button class="btn block big light" id="obEnd">Ir a mi inicio</button></div>`;
+    $('#obEnd').onclick = () => { W = null; afterDataChange(); go('inicio'); };
+    return;
+  }
+  $('#obBack').onclick = () => { if (w.paso === 4 && S) { w.paso = 3; } else w.paso = Math.max(0, w.paso - 1); renderOnb(); };
+}
+// Hoja para agregar o editar una cuenta, billetera o tarjeta en la bienvenida
+function cuentaOnbSheet(i, tipo) {
+  const w = W, c0 = i >= 0 ? w.cuentas[i] : null;
+  const c = c0 ? { ...c0 } : tipo === 'tc' ? { type: 'tc', sub: 'tc', banco: '', last4: '', cupo: 0, deuda: 0, corte: 30, pago: 15, skin: '', brand: '', color: '#2F49D1' } : { type: 'bank', sub: 'ahorros', banco: '', last4: '', saldo: 0, gmf: false, skin: '', color: '#2F49D1' };
+  const efectivo = c.sub === 'efectivo';
+  const draw = () => openSheet(`<h3>${efectivo ? 'Efectivo' : c.type === 'tc' ? (c0 ? 'Tu tarjeta' : 'Nueva tarjeta de crédito') : c0 ? 'Tu cuenta' : 'Nueva cuenta o billetera'}</h3>
+    ${efectivo ? '' : `<label class="f"><span>Banco o billetera</span><div class="chips" id="cbk">${BANCOS_OB.filter((b) => c.type !== 'tc' || !BILLETERAS.has(b)).map((b) => `<button type="button" class="chip ${c.banco === b ? 'on' : ''}" data-b="${b}">${b}</button>`).join('')}<button type="button" class="chip ${c.banco && !BANCOS_OB.includes(c.banco) ? 'on' : ''}" data-b="">Otro</button></div></label>
+      ${c.banco && !BANCOS_OB.includes(c.banco) || c._otro ? `<label class="f"><span>Nombre del banco</span><input id="cbo" value="${esc(BANCOS_OB.includes(c.banco) ? '' : c.banco || '')}"></label>` : ''}
+      ${c.type !== 'tc' && !BILLETERAS.has(c.banco) ? `<label class="f"><span>Tipo</span><div class="seg" id="csub"><button data-v="ahorros" class="${c.sub === 'ahorros' ? 'on' : ''}">Ahorros</button><button data-v="corriente" class="${c.sub === 'corriente' ? 'on' : ''}">Corriente</button></div></label>` : ''}
+      <div class="two"><label class="f"><span>Últimos 4 dígitos</span><input id="c4" inputmode="numeric" maxlength="4" value="${esc(c.last4 || '')}" placeholder="Opcional"></label>
+      ${c.type === 'tc' && NATIVE ? '<div class="f" style="display:flex;align-items:flex-end"><button type="button" class="btn soft block" id="cnfc">Leer con NFC</button></div>' : '<span></span>'}</div>`}
+    ${c.type === 'tc' ? `<div class="two"><label class="f"><span>Cupo total</span><input id="ccupo" inputmode="numeric" value="${c.cupo || ''}" placeholder="3000000"></label><label class="f"><span>Debes hoy</span><input id="cdeu" inputmode="numeric" value="${c.deuda || ''}" placeholder="0"></label></div>
+      <div class="two"><label class="f"><span>Día de corte</span><input id="ccor" inputmode="numeric" value="${c.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="cpag" inputmode="numeric" value="${c.pago || ''}"></label></div>`
+      : `<label class="f"><span>Saldo el ${fdate(w.fecha, true)}</span><input id="csal" inputmode="numeric" value="${c.saldo || ''}" placeholder="0"></label>
+      ${efectivo ? '' : `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="cgmf" ${c.gmf ? 'checked' : ''} style="width:auto"><span style="margin:0;color:var(--ink)">Esta cuenta cobra 4x1000</span></label>`}`}
+    ${efectivo ? '' : `<label class="f"><span>Diseño</span><div class="skins">${SKINS.map(([k, l]) => `<button type="button" class="sk${(c.skin || '') === k ? ' on' : ''}" data-sk="${k}"><span class="wcard mini${k ? ' skin skin-' + k : ''}${SKIN_OSCURO.has(k) ? ' dark' : ''}" style="--c:${c.color}">${k ? (SKIN_ARTE[k] || '') + '<i class="emv"></i>' : ''}</span><small>${l}</small></button>`).join('')}</div></label>`}
+    <div class="actions">${c0 && !efectivo ? '<button class="btn ghost" id="cdel">Quitar</button>' : ''}<button class="btn" id="cok">Guardar</button></div>`, (el) => {
+    const keep = () => {
+      const v = (id) => { const x = $(id, el); return x ? x.value : ''; };
+      const num = (id) => +String(v(id)).replace(/[^\d]/g, '') || 0;
+      if ($('#cbo', el)) c.banco = v('#cbo').trim();
+      if ($('#c4', el)) c.last4 = v('#c4').replace(/\D/g, '').slice(0, 4);
+      if (c.type === 'tc') { c.cupo = num('#ccupo'); c.deuda = num('#cdeu'); c.corte = Math.min(31, num('#ccor')) || 30; c.pago = Math.min(31, num('#cpag')) || 15; }
+      else c.saldo = num('#csal');
+      if ($('#cgmf', el)) c.gmf = $('#cgmf', el).checked;
+    };
+    $$('[data-b]', el).forEach((b) => (b.onclick = () => { keep(); c.banco = b.dataset.b; c._otro = !b.dataset.b; if (BILLETERAS.has(c.banco)) c.sub = 'billetera'; else if (c.sub === 'billetera') c.sub = 'ahorros'; draw(); }));
+    $$('#csub [data-v]', el).forEach((b) => (b.onclick = () => { keep(); c.sub = b.dataset.v; draw(); }));
+    $$('[data-sk]', el).forEach((b) => (b.onclick = () => { keep(); c.skin = b.dataset.sk; const k = SKINS.find((x) => x[0] === c.skin); if (k && k[2]) c.color = k[2]; draw(); }));
+    if ($('#cnfc', el)) $('#cnfc', el).onclick = () => { keep(); leerNfc((r) => { c.last4 = r.last4; c.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
+    if ($('#cdel', el)) $('#cdel', el).onclick = () => { w.cuentas.splice(i, 1); closeSheet(); renderOnb(); };
+    $('#cok', el).onclick = () => {
+      keep();
+      if (!efectivo) {
+        if (!c.banco) return toast('Elige el banco o la billetera');
+        if (c.type === 'tc' && !c.cupo) return toast('Escribe el cupo de la tarjeta');
+        const base = c.type === 'tc' ? `TC ${c.banco}` : BILLETERAS.has(c.banco) ? c.banco : `${c.sub === 'corriente' ? 'Cte' : 'Ahorros'} ${c.banco}`;
+        let name = c.last4 ? `${base} *${c.last4}` : base, k = 2;
+        while (w.cuentas.some((x, j) => j !== i && x.name.toUpperCase() === name.toUpperCase())) name = `${base} ${k++}`;
+        c.name = name;
+      }
+      delete c._otro;
+      if (c0) w.cuentas[i] = c; else w.cuentas.push(c);
+      closeSheet(); renderOnb();
+    };
+  });
+  draw();
+}
+// Crea los datos del usuario nuevo con lo que eligió en la bienvenida
+function crearDatosOnb() {
+  const w = W, f0 = addDays(w.fecha, -1);
+  const G = (id, clase, cs, sistema) => ({ id, clase, activo: true, conceptos: cs.map((n) => ({ n, activo: true, ...(sistema ? { sistema: true } : {}) })) });
+  const accounts = w.cuentas.map((c) => {
+    const a = { name: c.name, type: c.type === 'tc' ? 'tc' : 'bank', sub: c.sub === 'efectivo' ? 'efectivo' : c.type === 'tc' ? 'tc' : 'banco', num: '', color: c.color, activo: true };
+    if (c.last4) a.last4 = c.last4;
+    if (c.skin) a.skin = c.skin;
+    if (c.brand) a.brand = c.brand;
+    if (a.type === 'tc') Object.assign(a, { cupo: c.cupo, corte: c.corte, pago: c.pago, usar: '' });
+    else if (c.gmf) a.gmf = true;
+    return a;
+  });
+  const bancos = accounts.filter((a) => a.type === 'bank').map((a) => a.name), tcs = accounts.filter((a) => a.type === 'tc').map((a) => a.name);
+  const grupos = [
+    G('INGRESO', 'ingreso', [...(w.ing ? ING_OB : []), 'OTROS INGRESOS']),
+    ...CATS_OB.filter((c) => w.cats[c[0]]).map(([id, , cs]) => G(id, 'gasto', cs)),
+    G('GASTOS_VARIOS', 'gasto', ['COMPRAS VARIAS']),
+    G('SERVICIOS_GENERALES', 'gasto', []),
+    G('GASTOS_FINANCIEROS', 'financiero', ['INTERESES', 'CUOTA DE MANEJO', 'COMISIONES BANCARIAS']),
+    G('PROPIEDAD_PLANTA_EQUIPO', 'activo', ['EQUIPO CELULAR', 'COMPUTADOR', 'MOTOCICLETA']),
+    G('DEPRECIACION', 'gasto', []),
+    G('PRESTAMOS', 'activo', bancos),
+    G('PASIVOS', 'pasivo', tcs.flatMap((t) => ['CUOTA ' + t, 'AVANCE ' + t])),
+    G('TRASLADO_DE_FONDOS', 'traslado', [...bancos, 'SALDOS_INICIALES']),
+  ];
+  grupos.find((g) => g.id === 'SERVICIOS_GENERALES').conceptos.push({ n: ANT_REC, activo: true, sistema: true }, { n: ANT_ENT, activo: true, sistema: true });
+  const movs = [];
+  for (const c of w.cuentas) {
+    const v = c.type === 'tc' ? Math.max(0, (c.cupo || 0) - (c.deuda || 0)) : +c.saldo || 0;
+    if (v) movs.push({ id: uid(), f: f0, d: 'TRASLADO_DE_FONDOS', e: 'SALDOS_INICIALES', t: PD, g: c.name, h: '', i: '', m: 'Saldo inicial ' + c.name, n: v, o: 0, p: 0, q: 0, r: 0, s: v });
+  }
+  initData({ movs, accounts, terceros: [], conceptos: {}, params: { grupos }, settings: { desde: firstOfMonth(today()), hasta: lastOfMonth(today()), nombre: w.nombre, tema: 'auto', gmfMigrado: true, inicio: w.fecha } });
+  applyTheme();
 }
 // Complemento: agrega presupuesto y completa el maestro de terceros sin tocar los movimientos
 function mergeComplemento(c) {
@@ -791,11 +993,11 @@ async function scheduleAll() {
       for (const o of occurrences(p, addDays(t, 60))) {
         if (o.st.pagadoId || o.st.omitida) continue;
         const causaAt = at(o.causa, 8);
-        if (!o.st.causadoId && causaAt > now) list.push({ id: nid(p.id + o.key + 'c'), title: `Se causa ${p.nombre}`, body: `${money(p.valor)} queda por pagar. Fecha de pago: ${fdate(o.pago, true)}.`, schedule: { at: causaAt, allowWhileIdle: true }, extra: { pid: p.id, key: o.key, kind: 'causa' } });
+        if (!o.st.causadoId && causaAt > now) list.push({ id: nid(p.id + o.key + 'c'), title: `Se causa ${p.nombre}`, body: `${money(p.valor)} queda por pagar. Fecha de pago: ${fdate(o.pago, true)}.`, channelId: 'recordatorios', schedule: { at: causaAt, allowWhileIdle: true }, extra: { pid: p.id, key: o.key, kind: 'causa' } });
         let when = at(o.pago, 9);
         if (o.st.snooze) when = at(o.st.snooze, 9);
         if (when <= now) { when = at(t, 9); if (when <= now) when = at(addDays(t, 1), 9); }
-        list.push({ id: nid(p.id + o.key + 'p'), title: `¿Ya pagaste ${p.nombre}?`, body: `${money(p.valor)} · vence ${fdate(o.pago, true)}. Toca para registrar el pago.`, actionTypeId: 'PAGO', schedule: { at: when, allowWhileIdle: true }, extra: { pid: p.id, key: o.key, kind: 'pago' } });
+        list.push({ id: nid(p.id + o.key + 'p'), title: `¿Ya pagaste ${p.nombre}?`, body: `${money(p.valor)} · vence ${fdate(o.pago, true)}. Toca para registrar el pago.`, actionTypeId: 'PAGO', channelId: 'recordatorios', schedule: { at: when, allowWhileIdle: true }, extra: { pid: p.id, key: o.key, kind: 'pago' } });
       }
     }
     if (list.length) await LocalNotifications.schedule({ notifications: list.slice(0, 60) });
@@ -803,6 +1005,7 @@ async function scheduleAll() {
 }
 async function setupNotifications() {
   if (!NATIVE) return;
+  try { await LocalNotifications.createChannel({ id: 'recordatorios', name: 'Recordatorios de pagos', description: 'Gastos programados por causar y pagar', importance: 5, visibility: 0, vibration: true }); } catch {}
   try {
     await LocalNotifications.createChannel?.({ id: 'facturas', name: 'Facturas programadas', importance: 4 }).catch(() => {});
     await LocalNotifications.registerActionTypes({ types: [{ id: 'PAGO', actions: [{ id: 'si', title: 'Sí, ya pagué', foreground: true }, { id: 'no', title: 'Aún no' }] }] });
@@ -1258,6 +1461,7 @@ function medioForm(a0) {
       <div class="two"><label class="f"><span>Día de corte</span><input id="mcorte" class="num" inputmode="numeric" value="${a.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="mpago" class="num" inputmode="numeric" value="${a.pago || ''}"></label></div>` : ''}
     ${a.sub !== 'efectivo' && a.sub !== 'anticipo' ? `<label class="f"><span>Diseño de la tarjeta</span><div class="skins">${SKINS.map(([k, l]) => `<button type="button" class="sk${(a.skin || '') === k ? ' on' : ''}" data-sk="${k}"><span class="wcard mini${k ? ' skin skin-' + k : ''}${SKIN_OSCURO.has(k) ? ' dark' : ''}" style="--c:${a.color}">${k ? (SKIN_ARTE[k] || '') + '<i class="emv"></i>' : ''}</span><small>${l}</small></button>`).join('')}</div></label>
     <label class="f"><span>Franquicia</span><div class="seg" id="mbr">${['', 'Visa', 'Mastercard', 'Amex'].map((v) => `<button type="button" data-br="${v}" class="${(a.brand || '') === v ? 'on' : ''}">${v || 'Ninguna'}</button>`).join('')}</div></label>` : ''}
+    ${a.sub !== 'tc' && a.sub !== 'efectivo' && a.sub !== 'anticipo' ? `<label class="chk" style="display:flex;gap:10px;align-items:center;margin:0 0 14px"><input type="checkbox" id="mgmf" ${a.gmf ? 'checked' : ''}><span>Esta cuenta cobra 4x1000 en los pagos y retiros</span></label>` : ''}
     <label class="f"><span>${a.skin ? 'Color en listas' : 'Color'}</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
     ${!a0 ? `<label class="f"><span>Saldo inicial (opcional)</span><input id="msi" class="num" inputmode="numeric" placeholder="${a.sub === 'tc' ? 'Disponible hoy' : 'Saldo de hoy'}"></label>` : ''}
     ${a0 ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ma" ${a.activo !== false ? 'checked' : ''} style="width:auto"><span style="margin:0">Activo (se ofrece en los formularios)</span></label>` : ''}
@@ -1268,6 +1472,7 @@ function medioForm(a0) {
       if (a.sub === 'tc') { a.cupo = n('#mcupo'); a.corte = n('#mcorte'); a.pago = n('#mpago'); a.usar = $('#musar', el).value.trim(); }
       if ($('#ma', el)) a.activo = $('#ma', el).checked;
       a._si = n('#msi');
+      if ($('#mgmf', el)) a.gmf = $('#mgmf', el).checked;
     };
     $$('#mt [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.sub = b.dataset.v; a.type = a.sub === 'tc' ? 'tc' : 'bank'; draw(); }));
     $$('[data-c]', el).forEach((b) => (b.onclick = () => { keep(); a.color = b.dataset.c; draw(); }));
@@ -1929,7 +2134,7 @@ async function renderDeteccion(el) {
 }
 // Conexión directa al buzón con contraseña de aplicación (sirve para cualquier usuario)
 let mailTmp = '';
-const refrescarDet = () => { const box = $('#detBox'); if (box) renderDeteccion(box); };
+const refrescarDet = () => { const box = $('#detBox'); if (box) renderDeteccion(box); if (W && W.paso === 4) renderOnb(); };
 function mailSheet(done) {
   if (!NATIVE) return toast('Disponible en la app instalada en el celular');
   const c = correoCfg();
@@ -2193,10 +2398,19 @@ async function renderAjustes() {
 }
 
 // ---------- Arranque ----------
+// Animación de apertura (está en index.html para que se vea desde el primer instante): dura ~3 s y se salta tocándola
+function hideSplash() {
+  const sp = document.getElementById('splash'); if (!sp) return;
+  const quitar = () => { if (!sp.isConnected || sp.classList.contains('out')) return; sp.classList.add('out'); setTimeout(() => { sp.remove(); document.documentElement.classList.remove('cargando'); }, 320); };
+  sp.addEventListener('click', quitar);
+  const t0 = window.__splashT0 || Date.now();
+  setTimeout(quitar, Math.max(0, 3050 - (Date.now() - t0)));
+}
 load();
 applyTheme();
 if (S) processDue();
 render();
+hideSplash();
 applySecure();
 correoNativo();
   showLock(() => { revisarDetectados(); syncCorreo(true); });
