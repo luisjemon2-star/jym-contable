@@ -14,7 +14,7 @@ import { Browser } from '@capacitor/browser';
 import {
   DEFAULT_ACCOUNTS, balances, pyg, cartera, calcGMF, totalOf, addMonths, frecMonths, PD, CAUS, CART,
   pagoPasivos, reporteDiario, reporteAnual, presupuestoMes, setPresupuesto, quincenas,
-  AJUSTE, ANT_REC, ANT_ENT, MED_ANT_CLI, MED_ANT_PRO, CLASES, defaultParams, setParams, claseDe, setGmfAccounts,
+  AJUSTE, ANT_REC, ANT_ENT, MED_ANT_CLI, MED_ANT_PRO, CLASES, defaultParams, setParams, claseDe, setGmfAccounts, setUvt, uvtDe, gmfTipoDe, gmfResumen, UVT, GMF_EXENTA_UVT, GMF_BAJO_UVT, BAJO_MONTO_TOPE_UVT,
   anticipos, depreciacion, situacion, pygComparativo, comprasSinFicha, PPE_GRUPO,
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
@@ -102,6 +102,15 @@ function migrate() {
     for (const a of S.accounts) if (a.type === 'bank' && a.gmf == null && /BBVA \*19[12]7|^LULOBANK$/i.test(a.name)) a.gmf = true;
     S.settings.gmfMigrado = true;
   }
+  if (!S.settings.gmfMigrado2) {
+    // Tipos de 4x1000; las billeteras con topes quedan como depósito de bajo monto (exentas hasta 65 UVT al mes)
+    for (const a of S.accounts) if (a.type === 'bank' && !a.gmfTipo) {
+      a.gmfTipo = a.gmf || (a.gmf == null && /BBVA \*19[12]7|^LULOBANK$/i.test(a.name)) ? 'gravada' : /NEQUI|DAVIPLATA|DALE|MOVII|RAPPIPAY/i.test(a.name) ? 'bajo' : 'no';
+      delete a.gmf;
+    }
+    S.settings.gmfMigrado2 = true;
+  }
+  setUvt(S.settings.uvt);
   setParams(S.params); setGmfAccounts(S.accounts);
 }
 
@@ -148,6 +157,55 @@ function openSheet(html, mount) {
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; }
 $('#sheetWrap .scrim').addEventListener('click', closeSheet);
+
+// ---------- 4x1000: opciones por cuenta ----------
+const pesosUvt = (n) => money(Math.round(n * uvtDe(today().slice(0, 4))));
+const GMF_OPC = () => [
+  ['exenta', 'Cuenta exenta', `Marcada en el banco como exenta: no paga hasta ${pesosUvt(GMF_EXENTA_UVT)} de salidas al mes (350 UVT, sumando todas tus cuentas exentas).`],
+  ['bajo', 'Billetera con topes', `Depósito de bajo monto (Nequi, DaviPlata con topes): no paga hasta ${pesosUvt(GMF_BAJO_UVT)} al mes (65 UVT).`],
+  ['gravada', 'Cobra 4x1000', 'Paga 0,4 % de cada retiro, pago o transferencia. También un Nequi o DaviPlata sin topes que no marcaste como exenta.'],
+  ['no', 'No calcular', 'La app no le suma 4x1000.'],
+];
+function gmfSelector(tipo, id = 'gmfT') {
+  return `<label class="f"><span>4x1000</span><div class="gmf-opts" id="${id}">${GMF_OPC().map(([v, t, d]) => `<button type="button" class="gmf-o${tipo === v ? ' on' : ''}" data-gmf="${v}"><b>${t}</b><span>${d}</span></button>`).join('')}</div></label>`;
+}
+
+function renderGmf(el) {
+  if (!el) return;
+  const mes = today().slice(0, 7), r = gmfResumen(S.movs, S.accounts, mes), y = mes.slice(0, 4);
+  const barra = (usado, cupo) => `<div class="gbar"><i style="width:${Math.min(100, (usado / (cupo || 1)) * 100).toFixed(0)}%;${usado > cupo ? 'background:var(--out)' : ''}"></i></div>`;
+  const ex = r.exenta;
+  const cuentas = S.accounts.filter((a) => a.type === 'bank' && a.sub !== 'efectivo' && a.name !== 'EFECTIVO');
+  el.innerHTML = `<div class="panel pad">
+    <p class="hint" style="margin:0 0 12px">Este mes llevas <b>${money(r.pagado)}</b> de 4x1000. UVT ${y}: <b>${money(r.uvt)}</b>.</p>
+    ${ex.cuentas.length ? `<div style="margin-bottom:14px"><b>Cuentas exentas</b> <span class="hint">(${ex.cuentas.map(esc).join(', ')})</span>${barra(ex.usado, ex.cupo)}
+      <span class="hint">${money(ex.usado)} de ${money(ex.cupo)} sin 4x1000 este mes${ex.usado > ex.cupo ? ' · ya pagas 4x1000 sobre el exceso' : ` · te quedan ${money(ex.cupo - ex.usado)}`}</span></div>`
+      : '<div class="verdict" style="background:var(--amber-soft);color:#7A5200">No tienes ninguna cuenta marcada como exenta. Si tu banco tiene una marcada, elígela abajo para que la app no le sume 4x1000 hasta el tope.</div>'}
+    ${r.bajo.map((b) => `<div style="margin-bottom:14px"><b>${esc(b.name)}</b> <span class="hint">(con topes)</span>${barra(b.usado, b.cupo)}
+      <span class="hint">${money(b.usado)} de ${money(b.cupo)} sin 4x1000 · movido en el mes ${money(b.movido)} de ${money(b.tope)} que permite el depósito${b.movido > b.tope * 0.85 ? ' · <b style="color:var(--out)">cerca del tope</b>' : ''}</span></div>`).join('')}
+    <div class="onb-sec" style="margin-top:6px">Tus cuentas</div>
+    ${cuentas.map((a) => `<button class="row" data-gacc="${esc(a.name)}"><div class="t"><b>${esc(a.name)}</b><span>${(GMF_OPC().find((o) => o[0] === gmfTipoDe(a)) || [, ''])[1]}</span></div><span class="link">Cambiar</span></button>`).join('')}
+    <button class="btn ghost block" id="guvt" style="margin-top:10px">Valor de la UVT</button></div>`;
+  $$('[data-gacc]', el).forEach((b) => (b.onclick = () => {
+    const a = S.accounts.find((x) => x.name === b.dataset.gacc);
+    openSheet(`<h3>4x1000 de ${esc(a.name)}</h3><p class="sub">Elige cómo cobra tu banco. Si convertiste tu Nequi o DaviPlata en cuenta de ahorros ("rompiste los topes"), ya no es una billetera con topes: elige "Cuenta exenta" si la marcaste, o "Cobra 4x1000".</p>${gmfSelector(gmfTipoDe(a), 'sgmf')}`, (s2) => {
+      $$('#sgmf [data-gmf]', s2).forEach((o) => (o.onclick = () => { a.gmfTipo = o.dataset.gmf; delete a.gmf; save(); closeSheet(); toast('Guardado. Se aplica a los movimientos nuevos'); renderGmf(el); }));
+    });
+  }));
+  $('#guvt', el).onclick = () => {
+    const u = S.settings.uvt || {};
+    const años = [...new Set([...Object.keys(UVT), y, String(+y + 1)])].sort();
+    openSheet(`<h3>Valor de la UVT</h3><p class="sub">La DIAN la fija cada año. La app ya trae los valores oficiales; cámbialos solo si salió un valor nuevo.</p>
+      ${años.map((k) => `<label class="f"><span>${k}${UVT[k] && !u[k] ? ' · oficial' : ''}</span><input data-uvt="${k}" inputmode="numeric" value="${u[k] || UVT[k] || ''}" placeholder="Sin definir"></label>`).join('')}
+      <button class="btn block" id="uok">Guardar</button>`, (s2) => {
+      $('#uok', s2).onclick = () => {
+        const nu = {};
+        $$('[data-uvt]', s2).forEach((i) => { const v = +i.value.replace(/\D/g, ''); if (v && v !== UVT[i.dataset.uvt]) nu[i.dataset.uvt] = v; });
+        S.settings.uvt = nu; setUvt(nu); save(); closeSheet(); toast('UVT guardada'); renderGmf(el);
+      };
+    });
+  };
+}
 
 // ---------- Bienvenida para usuarios nuevos ----------
 // Paso a paso: nombre y fecha, cuentas y tarjetas con su saldo, categorías, correo y seguridad.
@@ -274,7 +332,7 @@ function renderOnb() {
 // Hoja para agregar o editar una cuenta, billetera o tarjeta en la bienvenida
 function cuentaOnbSheet(i, tipo) {
   const w = W, c0 = i >= 0 ? w.cuentas[i] : null;
-  const c = c0 ? { ...c0 } : tipo === 'tc' ? { type: 'tc', sub: 'tc', banco: '', last4: '', cupo: 0, deuda: 0, corte: 30, pago: 15, skin: '', brand: '', color: '#2F49D1' } : { type: 'bank', sub: 'ahorros', banco: '', last4: '', saldo: 0, gmf: false, skin: '', color: '#2F49D1' };
+  const c = c0 ? { ...c0 } : tipo === 'tc' ? { type: 'tc', sub: 'tc', banco: '', last4: '', cupo: 0, deuda: 0, corte: 30, pago: 15, skin: '', brand: '', color: '#2F49D1' } : { type: 'bank', sub: 'ahorros', banco: '', last4: '', saldo: 0, gmfTipo: '', skin: '', color: '#2F49D1' };
   const efectivo = c.sub === 'efectivo';
   const draw = () => openSheet(`<h3>${efectivo ? 'Efectivo' : c.type === 'tc' ? (c0 ? 'Tu tarjeta' : 'Nueva tarjeta de crédito') : c0 ? 'Tu cuenta' : 'Nueva cuenta o billetera'}</h3>
     ${efectivo ? '' : `<label class="f"><span>Banco o billetera</span><div class="chips" id="cbk">${BANCOS_OB.filter((b) => c.type !== 'tc' || !BILLETERAS.has(b)).map((b) => `<button type="button" class="chip ${c.banco === b ? 'on' : ''}" data-b="${b}">${b}</button>`).join('')}<button type="button" class="chip ${c.banco && !BANCOS_OB.includes(c.banco) ? 'on' : ''}" data-b="">Otro</button></div></label>
@@ -285,7 +343,7 @@ function cuentaOnbSheet(i, tipo) {
     ${c.type === 'tc' ? `<div class="two"><label class="f"><span>Cupo total</span><input id="ccupo" inputmode="numeric" value="${c.cupo || ''}" placeholder="3000000"></label><label class="f"><span>Debes hoy</span><input id="cdeu" inputmode="numeric" value="${c.deuda || ''}" placeholder="0"></label></div>
       <div class="two"><label class="f"><span>Día de corte</span><input id="ccor" inputmode="numeric" value="${c.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="cpag" inputmode="numeric" value="${c.pago || ''}"></label></div>`
       : `<label class="f"><span>Saldo el ${fdate(w.fecha, true)}</span><input id="csal" inputmode="numeric" value="${c.saldo || ''}" placeholder="0"></label>
-      ${efectivo ? '' : `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="cgmf" ${c.gmf ? 'checked' : ''} style="width:auto"><span style="margin:0;color:var(--ink)">Esta cuenta cobra 4x1000</span></label>`}`}
+      ${efectivo ? '' : gmfSelector(c.gmfTipo || (BILLETERAS.has(c.banco) ? 'bajo' : 'gravada'), 'cgmf')}`}
     ${efectivo ? '' : `<label class="f"><span>Diseño</span><div class="skins">${SKINS.map(([k, l]) => `<button type="button" class="sk${(c.skin || '') === k ? ' on' : ''}" data-sk="${k}"><span class="wcard mini${k ? ' skin skin-' + k : ''}${SKIN_OSCURO.has(k) ? ' dark' : ''}" style="--c:${c.color}">${k ? (SKIN_ARTE[k] || '') + '<i class="emv"></i>' : ''}</span><small>${l}</small></button>`).join('')}</div></label>`}
     <div class="actions">${c0 && !efectivo ? '<button class="btn ghost" id="cdel">Quitar</button>' : ''}<button class="btn" id="cok">Guardar</button></div>`, (el) => {
     const keep = () => {
@@ -295,10 +353,10 @@ function cuentaOnbSheet(i, tipo) {
       if ($('#c4', el)) c.last4 = v('#c4').replace(/\D/g, '').slice(0, 4);
       if (c.type === 'tc') { c.cupo = num('#ccupo'); c.deuda = num('#cdeu'); c.corte = Math.min(31, num('#ccor')) || 30; c.pago = Math.min(31, num('#cpag')) || 15; }
       else c.saldo = num('#csal');
-      if ($('#cgmf', el)) c.gmf = $('#cgmf', el).checked;
     };
-    $$('[data-b]', el).forEach((b) => (b.onclick = () => { keep(); c.banco = b.dataset.b; c._otro = !b.dataset.b; if (BILLETERAS.has(c.banco)) c.sub = 'billetera'; else if (c.sub === 'billetera') c.sub = 'ahorros'; draw(); }));
+    $$('[data-b]', el).forEach((b) => (b.onclick = () => { keep(); c.banco = b.dataset.b; c._otro = !b.dataset.b; if (BILLETERAS.has(c.banco)) { c.sub = 'billetera'; if (!c.gmfTipo || c.gmfTipo === 'gravada') c.gmfTipo = 'bajo'; } else { if (c.sub === 'billetera') c.sub = 'ahorros'; if (c.gmfTipo === 'bajo') c.gmfTipo = 'gravada'; } draw(); }));
     $$('#csub [data-v]', el).forEach((b) => (b.onclick = () => { keep(); c.sub = b.dataset.v; draw(); }));
+    $$('#cgmf [data-gmf]', el).forEach((b) => (b.onclick = () => { keep(); c.gmfTipo = b.dataset.gmf; draw(); }));
     $$('[data-sk]', el).forEach((b) => (b.onclick = () => { keep(); c.skin = b.dataset.sk; const k = SKINS.find((x) => x[0] === c.skin); if (k && k[2]) c.color = k[2]; draw(); }));
     if ($('#cnfc', el)) $('#cnfc', el).onclick = () => { keep(); leerNfc((r) => { c.last4 = r.last4; c.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
     if ($('#cdel', el)) $('#cdel', el).onclick = () => { w.cuentas.splice(i, 1); closeSheet(); renderOnb(); };
@@ -329,7 +387,7 @@ function crearDatosOnb() {
     if (c.skin) a.skin = c.skin;
     if (c.brand) a.brand = c.brand;
     if (a.type === 'tc') Object.assign(a, { cupo: c.cupo, corte: c.corte, pago: c.pago, usar: '' });
-    else if (c.gmf) a.gmf = true;
+    else a.gmfTipo = c.sub === 'efectivo' ? 'no' : (c.gmfTipo || (BILLETERAS.has(c.banco) ? 'bajo' : 'gravada'));
     return a;
   });
   const bancos = accounts.filter((a) => a.type === 'bank').map((a) => a.name), tcs = accounts.filter((a) => a.type === 'tc').map((a) => a.name);
@@ -351,7 +409,7 @@ function crearDatosOnb() {
     const v = c.type === 'tc' ? Math.max(0, (c.cupo || 0) - (c.deuda || 0)) : +c.saldo || 0;
     if (v) movs.push({ id: uid(), f: f0, d: 'TRASLADO_DE_FONDOS', e: 'SALDOS_INICIALES', t: PD, g: c.name, h: '', i: '', m: 'Saldo inicial ' + c.name, n: v, o: 0, p: 0, q: 0, r: 0, s: v });
   }
-  initData({ movs, accounts, terceros: [], conceptos: {}, params: { grupos }, settings: { desde: firstOfMonth(today()), hasta: lastOfMonth(today()), nombre: w.nombre, tema: 'auto', gmfMigrado: true, inicio: w.fecha } });
+  initData({ movs, accounts, terceros: [], conceptos: {}, params: { grupos }, settings: { desde: firstOfMonth(today()), hasta: lastOfMonth(today()), nombre: w.nombre, tema: 'auto', gmfMigrado: true, gmfMigrado2: true, inicio: w.fecha } });
   applyTheme();
 }
 // Complemento: agrega presupuesto y completa el maestro de terceros sin tocar los movimientos
@@ -705,7 +763,7 @@ function movForm(m0, pl0, e0, pre) {
       if (plantilla === 'prestamo' && !m.h) return toast('Elige a quién le prestaste');
       if ((m.t === CAUS || m.t === CART) && !m.h) return toast('Elige el tercero: queda en cuentas por cobrar o por pagar');
       if (plantilla === 'prestamo' && m.t === CART) m.e = 'ABONO A CAPITAL';
-      m.q = m.qManual != null ? m.qManual : calcGMF(m); delete m.qManual;
+      m.q = m.qManual != null ? m.qManual : calcGMF(m, S.movs); delete m.qManual;
       m.s = Math.round(totalOf(m) * 100) / 100;
       ensureTercero(m);
       const ix = S.movs.findIndex((x) => x.id === m.id);
@@ -959,7 +1017,7 @@ function payAsk(pid, key, direct = false) {
     $('#reg', el).onclick = () => {
       const val = parseFloat(String($('#vv', el).value).replace(/[^\d.,]/g, '').replace(',', '.')) || p.valor;
       const mv = { id: uid(), f: $('#vf', el).value || today(), d: p.d, e: p.e, t: CART, g: medio, h: p.h || '', i: p.i || p.nombre, m: 'Pago ' + p.nombre, n: val, o: 0, p: 0, r: 0 };
-      mv.q = calcGMF(mv); mv.s = totalOf(mv); ensureTercero(mv); S.movs.push(mv);
+      mv.q = calcGMF(mv, S.movs); mv.s = totalOf(mv); ensureTercero(mv); S.movs.push(mv);
       p.medio = medio; p.occ = p.occ || {}; p.occ[key] = { ...(p.occ[key] || {}), pagadoId: mv.id };
       save(); afterDataChange(); closeSheet(); render(); toast(`Pago registrado con ${medio}`);
     };
@@ -1461,7 +1519,7 @@ function medioForm(a0) {
       <div class="two"><label class="f"><span>Día de corte</span><input id="mcorte" class="num" inputmode="numeric" value="${a.corte || ''}"></label><label class="f"><span>Día de pago</span><input id="mpago" class="num" inputmode="numeric" value="${a.pago || ''}"></label></div>` : ''}
     ${a.sub !== 'efectivo' && a.sub !== 'anticipo' ? `<label class="f"><span>Diseño de la tarjeta</span><div class="skins">${SKINS.map(([k, l]) => `<button type="button" class="sk${(a.skin || '') === k ? ' on' : ''}" data-sk="${k}"><span class="wcard mini${k ? ' skin skin-' + k : ''}${SKIN_OSCURO.has(k) ? ' dark' : ''}" style="--c:${a.color}">${k ? (SKIN_ARTE[k] || '') + '<i class="emv"></i>' : ''}</span><small>${l}</small></button>`).join('')}</div></label>
     <label class="f"><span>Franquicia</span><div class="seg" id="mbr">${['', 'Visa', 'Mastercard', 'Amex'].map((v) => `<button type="button" data-br="${v}" class="${(a.brand || '') === v ? 'on' : ''}">${v || 'Ninguna'}</button>`).join('')}</div></label>` : ''}
-    ${a.sub !== 'tc' && a.sub !== 'efectivo' && a.sub !== 'anticipo' ? `<label class="chk" style="display:flex;gap:10px;align-items:center;margin:0 0 14px"><input type="checkbox" id="mgmf" ${a.gmf ? 'checked' : ''}><span>Esta cuenta cobra 4x1000 en los pagos y retiros</span></label>` : ''}
+    ${a.sub !== 'tc' && a.sub !== 'efectivo' && a.sub !== 'anticipo' ? gmfSelector(gmfTipoDe(a), 'mgmf') : ''}
     <label class="f"><span>${a.skin ? 'Color en listas' : 'Color'}</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
     ${!a0 ? `<label class="f"><span>Saldo inicial (opcional)</span><input id="msi" class="num" inputmode="numeric" placeholder="${a.sub === 'tc' ? 'Disponible hoy' : 'Saldo de hoy'}"></label>` : ''}
     ${a0 ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ma" ${a.activo !== false ? 'checked' : ''} style="width:auto"><span style="margin:0">Activo (se ofrece en los formularios)</span></label>` : ''}
@@ -1472,12 +1530,12 @@ function medioForm(a0) {
       if (a.sub === 'tc') { a.cupo = n('#mcupo'); a.corte = n('#mcorte'); a.pago = n('#mpago'); a.usar = $('#musar', el).value.trim(); }
       if ($('#ma', el)) a.activo = $('#ma', el).checked;
       a._si = n('#msi');
-      if ($('#mgmf', el)) a.gmf = $('#mgmf', el).checked;
     };
     $$('#mt [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.sub = b.dataset.v; a.type = a.sub === 'tc' ? 'tc' : 'bank'; draw(); }));
     $$('[data-c]', el).forEach((b) => (b.onclick = () => { keep(); a.color = b.dataset.c; draw(); }));
     $$('[data-sk]', el).forEach((b) => (b.onclick = () => { keep(); a.skin = b.dataset.sk; const k = SKINS.find((x) => x[0] === a.skin); if (k && k[2]) a.color = k[2]; draw(); }));
     $$('[data-br]', el).forEach((b) => (b.onclick = () => { keep(); a.brand = b.dataset.br; draw(); }));
+    $$('#mgmf [data-gmf]', el).forEach((b) => (b.onclick = () => { keep(); a.gmfTipo = b.dataset.gmf; delete a.gmf; draw(); }));
     $('#mnfc', el).onclick = () => { keep(); leerNfc((r) => { a.last4 = r.last4; a.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
     if ($('#mapp', el)) $('#mapp', el).onclick = () => { keep(); elegirAppBanco(a, () => draw()); };
     if ($('#mx', el)) $('#mx', el).onclick = closeSheet;
@@ -1588,10 +1646,10 @@ function compraActivoForm(pre = {}) {
       let movId = null;
       if (c.pago !== 'propio') {
         const m = { id: uid(), f: c.fecha, d: c.d, e: c.e, t: c.pago === 'contado' ? PD : CAUS, g: c.pago === 'contado' ? c.medio : '', h: c.h, i: c.i, m: (c.nombre || c.e) + (c.desc ? ' · ' + c.desc : ''), n: c.valor, o: 0, p: 0, r: 0 };
-        m.q = calcGMF(m); m.s = totalOf(m); S.movs.push(m); movId = m.id;
+        m.q = calcGMF(m, S.movs); m.s = totalOf(m); S.movs.push(m); movId = m.id;
         if (c.pago === 'credito' && c.cuota) {
           const ci = { id: uid(), f: c.fecha, d: c.d, e: c.e, t: CART, g: c.medioCuota, h: c.h, i: c.i, m: 'Cuota inicial ' + (c.nombre || c.e), n: c.cuota, o: 0, p: 0, r: 0 };
-          ci.q = calcGMF(ci); ci.s = totalOf(ci); S.movs.push(ci);
+          ci.q = calcGMF(ci, S.movs); ci.s = totalOf(ci); S.movs.push(ci);
         }
       }
       if (pre._det && movId) marcarDetectado(pre._det, movId);
@@ -2359,6 +2417,7 @@ async function renderAjustes() {
       <button class="row" data-par="par_medios"><div class="t"><b>Medios de pago</b><span>${moneyAcc().length} cuentas, billeteras y tarjetas</span></div><span class="link">›</span></button>
       <button class="row" data-par="par_activos"><div class="t"><b>Activos fijos</b><span>${S.activos.length ? S.activos.length + ' registrados' : 'Celular, moto… con su depreciación'}</span></div><span class="link">›</span></button>
       <button class="row" data-par="cierre"><div class="t"><b>Comenzar año nuevo</b><span>Cerrar el año y pasar el resultado al patrimonio</span></div><span class="link">›</span></button></div></section>
+    <section class="sec"><div class="sec-h"><h2>4x1000</h2></div><div id="gmfBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Seguridad</h2></div><div id="segBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Avisos de tus bancos</h2></div><div id="detBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Apariencia</h2></div><div class="panel pad">
@@ -2380,7 +2439,7 @@ async function renderAjustes() {
   bindBack();
   $('#chk').onclick = async () => { await checkUpdate(true); $('#lv').textContent = latest ? latest.v : '—'; if (latest && newer(latest.v, VERSION)) openSheet(`<h3>Versión ${esc(latest.v)}</h3><p class="sub">Tienes la ${VERSION}. Descarga e instala la nueva APK; tus datos se conservan.</p><p style="white-space:pre-wrap;font-size:.9rem">${esc(latest.notes)}</p><button class="btn block" id="dl">Descargar e instalar</button>`, (el) => ($('#dl', el).onclick = () => openUrl(latest.url))); };
   $$('#tema [data-v]').forEach((b) => (b.onclick = () => { S.settings.tema = b.dataset.v; save(); applyTheme(); renderAjustes(); }));
-  renderSeguridad($('#segBox')); renderDeteccion($('#detBox'));
+  renderGmf($('#gmfBox')); renderSeguridad($('#segBox')); renderDeteccion($('#detBox'));
   $$('[data-par]').forEach((b) => (b.onclick = () => { if (b.dataset.par === 'cierre') return cierreSheet(); informe = b.dataset.par; render(); window.scrollTo(0, 0); }));
   $('#impp').onclick = () => pickFile(() => toast('Ese archivo es un respaldo completo. Usa "Restaurar respaldo".'));
   if ($('#undop')) $('#undop').onclick = deshacerPaquete;

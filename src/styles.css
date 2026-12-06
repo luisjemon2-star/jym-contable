@@ -361,3 +361,10 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .onb-tip { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.08); font-size: .9rem; line-height: 1.45; color: #E3E8FC; }
 .onb-tip svg { color: #9AABF1; flex: none; }
 #app.onb-host { padding: 0; max-width: none; }
+.gmf-opts { display: grid; gap: 8px; }
+.gmf-o { text-align: left; border: 1.5px solid var(--line); background: var(--paper); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; color: var(--ink); }
+.gmf-o b { font-weight: 700; font-size: .95rem; }
+.gmf-o span { font-size: .8rem; color: var(--ink-2); line-height: 1.35; }
+.gmf-o.on { border-color: var(--cobalt); background: var(--cobalt-soft); }
+.gbar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 6px 0 4px; }
+.gbar i { display: block; height: 100%; border-radius: 4px; background: var(--cobalt); min-width: 4px; }

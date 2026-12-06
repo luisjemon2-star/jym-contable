@@ -45,17 +45,79 @@ export const DEFAULT_ACCOUNTS = [
   { name: 'TC BBVA *1140', type: 'tc', cupo: 1200000, corte: 30, pago: 15, usar: 'Del 1 al 14', color: '#0ea5e9' },
 ];
 
-// 4x1000: se cobra en los pagos desde cuentas marcadas "cobra 4x1000" (a.gmf). Los avances de TC y los ingresos no lo pagan.
-let _gmf = null;
-export function setGmfAccounts(accounts) {
-  _gmf = new Set((accounts || []).filter((a) => a.gmf).map((a) => U(a.name)));
+// ---------- 4x1000 (GMF, art. 871 y 879 del Estatuto Tributario) ----------
+// Cada cuenta tiene un tipo (a.gmfTipo):
+//   'gravada' → cobra 0,4 % de cada salida (retiros, pagos, transferencias).
+//   'exenta'  → cuenta marcada exenta: las salidas de TODAS las cuentas exentas comparten 350 UVT al mes; se cobra sobre el exceso.
+//   'bajo'    → depósito de bajo monto (Nequi, DaviPlata con topes): exenta hasta 65 UVT al mes por cuenta; se cobra sobre el exceso.
+//   'no'      → no le aplica (efectivo, o la app no debe calcularlo).
+// UVT por año (DIAN). 2027 es el valor del proyecto de resolución; se puede ajustar en la app.
+export const UVT = { 2024: 47065, 2025: 49799, 2026: 52374, 2027: 55673 };
+export const GMF_EXENTA_UVT = 350, GMF_BAJO_UVT = 65, BAJO_MONTO_TOPE_UVT = 210.5;
+let _uvtUser = {};
+export function setUvt(map) { _uvtUser = map || {}; }
+export function uvtDe(year) {
+  const y = +year;
+  if (_uvtUser[y]) return +_uvtUser[y];
+  if (UVT[y]) return UVT[y];
+  const ks = Object.keys(UVT).map(Number).sort((a, b) => a - b);
+  return UVT[y < ks[0] ? ks[0] : ks[ks.length - 1]];
 }
-export function calcGMF(m) {
+let _gmf = null; // Map nombre → tipo
+export function gmfTipoDe(a) { return a.gmfTipo || (a.gmf ? 'gravada' : 'no'); }
+export function setGmfAccounts(accounts) {
+  _gmf = new Map();
+  for (const a of accounts || []) if (a.type === 'bank') { const t = gmfTipoDe(a); if (t !== 'no') _gmf.set(U(a.name), t); }
+}
+const _r2 = (x) => Math.round(x * 100) / 100;
+// Salida de dinero de la cuenta (base del 4x1000 = subtotal del movimiento)
+function salida(m, A) {
+  if (U(m.g) !== A) return 0;
+  const e = U(m.e), d = U(m.d);
+  if (e.startsWith('AVANCE TC') || d === 'INGRESO') return 0;
+  return bankEffect({ ...m, q: 0 }, A) < 0 ? (+m.n || 0) : 0;
+}
+// Lo usado del cupo exento en el mes del movimiento, contando solo lo anterior a él
+function usadoMes(movs, cuentas, m) {
+  const mes = (m.f || '').slice(0, 7);
+  const idx = movs.indexOf(m);
+  let u = 0;
+  movs.forEach((x, i) => {
+    if (x === m || (x.id && x.id === m.id) || (x.f || '').slice(0, 7) !== mes) return;
+    if (x.f > m.f || (x.f === m.f && idx >= 0 && i > idx)) return;
+    for (const A of cuentas) u += salida(x, A);
+  });
+  return u;
+}
+export function calcGMF(m, movs = []) {
   const e = U(m.e), d = U(m.d), g = U(m.g);
-  if (e.startsWith('AVANCE TC')) return 0;
-  if (d === 'INGRESO') return 0;
-  const cobra = _gmf ? _gmf.has(g) : (g === U('Cta Aho BBVA *1927') || g === 'LULOBANK');
-  return cobra ? Math.round((+m.n || 0) * 0.004 * 100) / 100 : 0;
+  if (e.startsWith('AVANCE TC') || d === 'INGRESO') return 0;
+  if (!_gmf) return (g === U('Cta Aho BBVA *1927') || g === 'LULOBANK') ? _r2((+m.n || 0) * 0.004) : 0; // datos sin configurar
+  const tipo = _gmf.get(g);
+  if (!tipo) return 0;
+  const base = salida(m, g);
+  if (!base) return 0;
+  if (tipo === 'gravada') return _r2(base * 0.004);
+  const uvt = uvtDe((m.f || '').slice(0, 4));
+  const cupo = tipo === 'exenta' ? GMF_EXENTA_UVT * uvt : GMF_BAJO_UVT * uvt;
+  const grupo = tipo === 'exenta' ? [..._gmf].filter(([, t]) => t === 'exenta').map(([n]) => n) : [g];
+  const libre = Math.max(0, cupo - usadoMes(movs, grupo, m));
+  return _r2(Math.max(0, base - libre) * 0.004);
+}
+// Resumen del mes para la app: uso del cupo exento y del tope de los depósitos de bajo monto
+export function gmfResumen(movs, accounts, mes) {
+  const uvt = uvtDe(mes.slice(0, 4));
+  const delMes = movs.filter((x) => (x.f || '').slice(0, 7) === mes);
+  const sal = (n) => delMes.reduce((s, x) => s + salida(x, U(n)), 0);
+  const mov = (n) => delMes.reduce((s, x) => s + Math.abs(bankEffect({ ...x, q: 0 }, U(n))), 0);
+  const banks = (accounts || []).filter((a) => a.type === 'bank');
+  const exentas = banks.filter((a) => gmfTipoDe(a) === 'exenta');
+  const pagado = delMes.reduce((s, x) => s + (+x.q || 0), 0);
+  return {
+    uvt, pagado,
+    exenta: { cupo: GMF_EXENTA_UVT * uvt, usado: exentas.reduce((s, a) => s + sal(a.name), 0), cuentas: exentas.map((a) => a.name) },
+    bajo: banks.filter((a) => gmfTipoDe(a) === 'bajo').map((a) => ({ name: a.name, cupo: GMF_BAJO_UVT * uvt, usado: sal(a.name), tope: BAJO_MONTO_TOPE_UVT * uvt, movido: mov(a.name) })),
+  };
 }
 export function totalOf(m) {
   return (+m.n || 0) + (+m.o || 0) + (+m.p || 0) + (+m.q || 0) + (+m.r || 0);
