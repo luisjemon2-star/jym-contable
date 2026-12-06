@@ -60,13 +60,27 @@ public class CorreoWorker extends Worker {
         Context ctx = getApplicationContext();
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String url = sp.getString("correoUrl", "");
-        if (url.isEmpty()) return Result.success();
+        boolean imap = "imap".equals(sp.getString("correoModo", ""));
+        if (url.isEmpty() && !imap) return Result.success();
         long desde = sp.getLong("correoDesde", System.currentTimeMillis());
         try {
-            String sep = url.contains("?") ? "&" : "?";
-            JSONObject r = new JSONObject(get(url + sep + "desde=" + desde));
-            if (!r.optBoolean("ok")) return Result.success();
-            JSONArray items = r.optJSONArray("items");
+            JSONArray items;
+            if (imap) {
+                java.util.List<String> extra = new java.util.ArrayList<>();
+                try { JSONArray a = new JSONArray(sp.getString("remitentes", "[]")); for (int i = 0; i < a.length(); i++) extra.add(a.getString(i)); } catch (Exception ignored) {}
+                try {
+                    items = MailReader.leer(ctx, desde, extra);
+                } catch (javax.mail.AuthenticationFailedException e) {
+                    sp.edit().putString("correoError", "auth").apply();
+                    return Result.success(); // la contraseña cambió: no reintentar hasta que el usuario la actualice
+                }
+                sp.edit().remove("correoError").apply();
+            } else {
+                String sep = url.contains("?") ? "&" : "?";
+                JSONObject r = new JSONObject(get(url + sep + "desde=" + desde));
+                if (!r.optBoolean("ok")) return Result.success();
+                items = r.optJSONArray("items");
+            }
             if (items == null || items.length() == 0) return Result.success();
             JSONArray q = new JSONArray(sp.getString("queue", "[]"));
             Set<String> enCola = new HashSet<>();

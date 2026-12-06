@@ -66,6 +66,10 @@ public class JymPlugin extends Plugin {
     public void setCorreo(PluginCall call) {
         SharedPreferences.Editor e = prefs().edit();
         if (call.hasOption("url")) e.putString("correoUrl", call.getString("url", ""));
+        if (call.hasOption("modo")) e.putString("correoModo", call.getString("modo", ""));
+        if (call.hasOption("remitentes")) {
+            try { e.putString("remitentes", call.getArray("remitentes", new JSArray()).toString()); } catch (Exception ignored) {}
+        }
         if (call.hasOption("desde")) {
             long d = call.getLong("desde", 0L);
             if (d > prefs().getLong("correoDesde", 0L)) e.putLong("correoDesde", d);
@@ -74,10 +78,73 @@ public class JymPlugin extends Plugin {
         e.apply();
         if (call.hasOption("minutos")) {
             int m = call.getInt("minutos", 0);
-            if (prefs().getString("correoUrl", "").isEmpty()) m = 0;
+            if (prefs().getString("correoUrl", "").isEmpty() && !"imap".equals(prefs().getString("correoModo", ""))) m = 0;
             CorreoWorker.programar(getContext(), m);
         }
         call.resolve();
+    }
+
+    // ---------- Correo propio (IMAP con contraseña de aplicación) ----------
+    @PluginMethod
+    public void mailConnect(PluginCall call) {
+        String email = call.getString("email", "").trim().toLowerCase();
+        String pass = call.getString("password", "").replaceAll("\\s+", "");
+        String host = call.getString("host", "");
+        if (!email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+") || pass.isEmpty()) { call.reject("Escribe tu correo y la contraseña de aplicación", "datos"); return; }
+        final String h = (host == null || host.trim().isEmpty()) ? MailReader.hostPara(email) : host.trim();
+        new Thread(() -> {
+            try {
+                MailReader.conectar(getContext(), email, pass, h);
+                JSObject r = new JSObject();
+                r.put("email", email);
+                r.put("host", h);
+                call.resolve(r);
+            } catch (javax.mail.AuthenticationFailedException e) {
+                call.reject(String.valueOf(e.getMessage()), "auth");
+            } catch (Exception e) {
+                Throwable c = e;
+                while (c.getCause() != null) c = c.getCause();
+                String code = (c instanceof java.net.UnknownHostException) ? "host" : (c instanceof java.net.SocketTimeoutException || c instanceof java.net.ConnectException) ? "red" : "otro";
+                call.reject(String.valueOf(c.getMessage()), code);
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void mailStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("email", MailReader.emailGuardado(getContext()));
+        r.put("host", MailReader.hostGuardado(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void mailDisconnect(PluginCall call) {
+        MailReader.olvidar(getContext());
+        prefs().edit().remove("correoModo").remove("correoUrl").remove("avisados").apply();
+        CorreoWorker.programar(getContext(), 0);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void mailFetch(PluginCall call) {
+        long desde = call.getLong("desde", 0L);
+        List<String> extra = new ArrayList<>();
+        try { JSArray a = call.getArray("remitentes", new JSArray()); for (int i = 0; i < a.length(); i++) extra.add(a.getString(i)); } catch (Exception ignored) {}
+        new Thread(() -> {
+            try {
+                JSONArray items = MailReader.leer(getContext(), desde, extra);
+                JSObject r = new JSObject();
+                r.put("items", new JSArray(items.toString()));
+                call.resolve(r);
+            } catch (javax.mail.AuthenticationFailedException e) {
+                call.reject(String.valueOf(e.getMessage()), "auth");
+            } catch (Exception e) {
+                Throwable c = e;
+                while (c.getCause() != null) c = c.getCause();
+                call.reject(String.valueOf(c.getMessage()), (c instanceof java.net.UnknownHostException || c instanceof java.net.SocketTimeoutException || c instanceof java.net.ConnectException) ? "red" : "otro");
+            }
+        }).start();
     }
 
     /** Texto compartido desde un SMS, un correo o el aviso de un banco (menú Compartir → JyM Contable). */
