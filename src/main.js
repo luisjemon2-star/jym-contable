@@ -577,7 +577,8 @@ const SKIN_ARTE = {
 };
 const SCAN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16M4 12h16"/></svg>';
 function walletCard(b) {
-  return `<div class="wwrap">${walletCard0(b)}<button class="wscan" data-scan="${esc(b.name)}" aria-label="Leer factura pagada con ${esc(b.name)}">${SCAN_SVG}</button></div>`;
+  const efe = b.sub === 'efectivo' || b.name === 'EFECTIVO';
+  return `<div class="wwrap${efe ? ' efe' : ''}">${walletCard0(b)}<button class="wscan" data-scan="${esc(b.name)}" aria-label="Leer factura pagada con ${esc(b.name)}">${SCAN_SVG}</button></div>`;
 }
 function walletCard0(b) {
   const sk = b.skin || '';

@@ -378,5 +378,9 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .wscan { position: absolute; bottom: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(22,32,58,.42); color: #fff; display: flex; align-items: center; justify-content: center; z-index: 2; backdrop-filter: blur(4px); }
 .wwrap .wcard > div:last-child { padding-right: 50px; }
 .wcard.cash::after { content: none; }
+/* Efectivo: sin chip y el lector arriba a la derecha */
+.wwrap.efe .wscan { top: 12px; bottom: auto; }
+.wwrap.efe .wcard > div:last-child { padding-right: 0; }
+.wwrap.efe .wcard .wn { padding-right: 52px; }
 .hero-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; display: block; }
 .hero .split .hero-link { display: flex; flex-direction: column; }
