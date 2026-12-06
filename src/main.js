@@ -1747,12 +1747,21 @@ const CORREO_KEY = 'jym.correo'; // enlace privado: solo en este celular, nunca 
 const correoCfg = () => { try { return JSON.parse(localStorage.getItem(CORREO_KEY)) || {}; } catch { return {}; } };
 const setCorreo = (c) => localStorage.setItem(CORREO_KEY, JSON.stringify(c));
 // Revisión en segundo plano (Android): el trabajo nativo consulta el script y muestra la notificación
-const minCorreo = (c) => (c.url ? (c.min == null ? 15 : c.min) : 0);
+const conCorreo = (c) => c.modo === 'imap' ? !!c.email : !!c.url;
+const minCorreo = (c) => (conCorreo(c) ? (c.min == null ? 15 : c.min) : 0);
+const remitentesExtra = (c) => String(c.extra || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
 function correoNativo(extra = {}) {
   if (!NATIVE) return;
   const c = correoCfg();
-  Jym.setCorreo({ url: c.url || '', desde: c.desde || 0, minutos: minCorreo(c), ...extra }).catch?.(() => {});
+  Jym.setCorreo({ modo: c.modo === 'imap' ? 'imap' : 'script', url: c.modo === 'imap' ? '' : (c.url || ''), desde: c.desde || 0, minutos: minCorreo(c), remitentes: remitentesExtra(c), ...extra }).catch?.(() => {});
 }
+const ERR_MAIL = {
+  auth: 'El correo o la contraseña de aplicación no son correctos. Si cambiaste la contraseña de aplicación o la borraste en tu cuenta, crea una nueva y vuelve a conectar.',
+  host: 'No se encontró el servidor de ese correo. Si es un correo de empresa, escribe su servidor IMAP en "Servidor (opcional)".',
+  red: 'Sin conexión con el servidor de correo. Revisa tu internet e inténtalo de nuevo.',
+  datos: 'Escribe tu correo y la contraseña de aplicación.',
+};
+const errMail = (e) => ERR_MAIL[e && e.code] || ('No se pudo leer el correo' + (e && e.message ? ': ' + e.message : ''));
 async function permisoNotif() {
   if (!NATIVE) return true;
   try { const p = await LocalNotifications.checkPermissions(); if (p.display === 'granted') return true; const r = await LocalNotifications.requestPermissions(); return r.display === 'granted'; } catch { return false; }
@@ -1779,12 +1788,19 @@ async function pedirCorreo(url) {
 let correoBusy = false;
 async function syncCorreo(force) {
   const c = correoCfg();
-  if (!c.url || !S || correoBusy) return null;
+  if (!conCorreo(c) || !S || correoBusy) return null;
+  if (c.modo === 'imap' && !NATIVE) return null;
   if (!force && c.last && Date.now() - c.last < 60 * 1000) return null;
   correoBusy = true;
   try {
-    const sep = c.url.includes('?') ? '&' : '?';
-    const r = await pedirCorreo(`${c.url}${sep}desde=${c.desde || 0}`);
+    let r;
+    if (c.modo === 'imap') {
+      try { const x = await Jym.mailFetch({ desde: c.desde || 0, remitentes: remitentesExtra(c) }); r = { ok: true, items: x.items || [] }; }
+      catch (e) { throw new Error(errMail(e)); }
+    } else {
+      const sep = c.url.includes('?') ? '&' : '?';
+      r = await pedirCorreo(`${c.url}${sep}desde=${c.desde || 0}`);
+    }
     if (!r || !r.ok) { setCorreo({ ...c, last: Date.now(), err: r && r.error === 'clave' ? 'El enlace no es válido. Cópialo de nuevo desde el script.' : 'No se pudo leer el correo' }); return null; }
     const items = r.items || [];
     const n = ingest(items);
@@ -1882,15 +1898,20 @@ function pegarAvisoSheet() {
 }
 async function renderDeteccion(el) {
   const c = correoCfg();
-  const estado = c.url
-    ? `<div class="verdict ${c.err ? 'bad' : 'good'}" style="margin:0 0 10px">${c.err ? esc(c.err) : 'Conectado al correo de tus bancos.'}${c.last ? ` Última revisión: ${new Date(c.last).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}</div>`
-    : '<p class="hint" style="margin:0 0 10px">Conecta tu Gmail para que los correos de alertas de Bancolombia, BBVA, Nequi y Daviplata aparezcan solos en "Por clasificar". Puedes elegir que JyM te avise con una notificación cuando llegue un pago o te entre dinero.</p>';
+  const on = conCorreo(c);
+  const quien = c.modo === 'imap' ? `Conectado como <b>${esc(c.email)}</b>.` : 'Conectado con el script de Google.';
+  const estado = on
+    ? `<div class="verdict ${c.err ? 'bad' : 'good'}" style="margin:0 0 10px">${c.err ? esc(c.err) : quien}${c.last ? ` Última revisión: ${new Date(c.last).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}</div>`
+    : '<p class="hint" style="margin:0 0 10px">Conecta el correo donde te llegan las alertas de tus bancos (compras, pagos, transferencias y dinero recibido). Los movimientos aparecen solos en "Por clasificar" y, si quieres, JyM te avisa con una notificación.</p>';
   el.innerHTML = `<div class="panel pad">
     <h3 style="margin:0 0 8px;font-size:1rem">Correo de tus bancos</h3>${estado}
-    ${c.url && NATIVE ? `<label class="f" style="margin-bottom:10px"><span>Notificarme cuando llegue un movimiento</span><select id="cmin">${[[15, 'Sí, revisar cada 15 minutos'], [30, 'Sí, cada 30 minutos'], [60, 'Sí, cada hora'], [0, 'No, solo al abrir la app']].map(([v, l]) => `<option value="${v}" ${minCorreo(c) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
-    ${c.url ? '<button class="btn soft block" id="csync">Revisar correos ahora</button><button class="btn ghost block" id="cconf" style="margin-top:8px">Cambiar enlace o desconectar</button>'
-      : '<button class="btn block" id="cconf">Conectar el correo</button>'}
-    <button class="btn ghost block" id="cinst" style="margin-top:8px">Cómo instalar el script</button></div>
+    ${on && NATIVE ? `<label class="f" style="margin-bottom:10px"><span>Notificarme cuando llegue un movimiento</span><select id="cmin">${[[15, 'Sí, revisar cada 15 minutos'], [30, 'Sí, cada 30 minutos'], [60, 'Sí, cada hora'], [0, 'No, solo al abrir la app']].map(([v, l]) => `<option value="${v}" ${minCorreo(c) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+    ${on ? `<button class="btn soft block" id="csync">Revisar correos ahora</button>
+      ${c.modo === 'imap' ? '<button class="btn ghost block" id="cextra" style="margin-top:8px">Otros bancos o remitentes</button><button class="btn ghost block" id="cmail" style="margin-top:8px">Cambiar de correo</button><button class="btn ghost block danger" id="cout" style="margin-top:8px">Cerrar sesión del correo</button>'
+        : '<button class="btn ghost block" id="cmail" style="margin-top:8px">Cambiar a correo y contraseña de aplicación</button><button class="btn ghost block" id="cconf" style="margin-top:8px">Cambiar enlace o desconectar el script</button>'}`
+      : `<button class="btn block" id="cmail">Conectar mi correo</button>
+      <button class="btn ghost block" id="cconf" style="margin-top:8px">Usar un script de Google (avanzado)</button>`}
+    </div>
     <div class="panel pad" style="margin-top:12px">
     <h3 style="margin:0 0 8px;font-size:1rem">Compartir o pegar un aviso</h3>
     <p class="hint" style="margin:0 0 12px">Para un SMS o aviso que no llegue al correo: ábrelo, toca <b>Compartir</b> y elige <b>JyM Contable</b>, o copia el texto y pégalo aquí.</p>
@@ -1898,11 +1919,81 @@ async function renderDeteccion(el) {
     <button class="btn ghost block" id="dhist" style="margin-top:8px">Ver historial</button></div>`;
   if ($('#csync', el)) $('#csync', el).onclick = async () => { toast('Revisando correos…'); const n = await syncCorreo(true); const c2 = correoCfg(); toast(c2.err ? c2.err : n ? `${n} movimiento${n === 1 ? '' : 's'} nuevo${n === 1 ? '' : 's'}` : 'No hay correos nuevos'); renderDeteccion(el); };
   if ($('#cmin', el)) $('#cmin', el).onchange = async (ev) => { const m = +ev.target.value; if (m && !(await permisoNotif())) { toast('Activa las notificaciones de JyM en los ajustes del celular'); } setCorreo({ ...correoCfg(), min: m }); correoNativo(); toast(m ? `Te avisaré cada vez que llegue un movimiento (revisión cada ${m === 60 ? 'hora' : m + ' min'})` : 'Solo se revisará al abrir la app'); };
-  $('#cconf', el).onclick = () => correoSheet(() => renderDeteccion(el));
-  $('#cinst', el).onclick = instruccionesCorreo;
+  if ($('#cconf', el)) $('#cconf', el).onclick = () => correoSheet(() => renderDeteccion(el));
+  if ($('#cmail', el)) $('#cmail', el).onclick = () => mailSheet(() => renderDeteccion(el));
+  if ($('#cout', el)) $('#cout', el).onclick = () => cerrarCorreo(() => renderDeteccion(el));
+  if ($('#cextra', el)) $('#cextra', el).onclick = () => extraSheet(() => renderDeteccion(el));
   $('#dpaste', el).onclick = pegarAvisoSheet;
   $('#dhist', el).onclick = () => { const l = [...(S.detectados || [])].sort((a, b) => b.ts - a.ts).slice(0, 80);
     openSheet(`<h3>Historial</h3><p class="sub">Últimos avisos recibidos.</p><div class="panel" style="padding:0 12px">${l.map((d) => detectRow(d).replace('</b><span>', `</b><span>${{ pendiente: 'Por clasificar', registrado: 'Registrado', ignorado: 'Ignorado', duplicado: 'Aviso repetido' }[d.estado]} · `)).join('') || '<div class="empty">Aún no hay avisos</div>'}</div>`, (s2) => $$('[data-det]', s2).forEach((b) => (b.onclick = () => clasificar(b.dataset.det)))); };
+}
+// Conexión directa al buzón con contraseña de aplicación (sirve para cualquier usuario)
+let mailTmp = '';
+const refrescarDet = () => { const box = $('#detBox'); if (box) renderDeteccion(box); };
+function mailSheet(done) {
+  if (!NATIVE) return toast('Disponible en la app instalada en el celular');
+  const c = correoCfg();
+  openSheet(`<h3>Conectar mi correo</h3><p class="sub">JyM lee solo los correos de tus bancos, directamente desde este celular. Tu contraseña queda guardada cifrada aquí y no se envía a ningún otro lugar.</p>
+    <label class="f">Correo donde te llegan las alertas<input id="me" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="tucorreo@gmail.com" value="${esc(mailTmp || (c.modo === 'imap' ? c.email || '' : ''))}"></label>
+    <label class="f">Contraseña de aplicación<input id="mp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="16 letras, p. ej. abcd efgh ijkl mnop">
+      <span class="hint">No es la contraseña normal de tu correo. <a href="#" id="mhelp">¿Cómo la creo?</a></span></label>
+    <details style="margin:-4px 0 12px"><summary class="hint">Servidor (opcional, solo para correos de empresa)</summary>
+      <label class="f" style="margin-top:8px">Servidor IMAP<input id="mh" autocapitalize="off" spellcheck="false" placeholder="imap.tuempresa.com" value="${esc(c.modo === 'imap' && c.hostManual ? c.host || '' : '')}"></label></details>
+    <label class="f">¿Desde cuándo traer correos?<select id="cdes"><option value="0">Solo los nuevos, desde ahora</option><option value="1">Desde ayer</option><option value="3">Últimos 3 días</option><option value="7">Últimos 7 días</option></select></label>
+    <p class="hint">Si ya registraste a mano los movimientos de esos días, elige "Solo los nuevos" para no repetirlos.</p>
+    <div class="verdict bad" id="cerr" hidden style="margin:0 0 10px;word-break:break-word"></div>
+    <button class="btn block" id="mok">Conectar</button>`, (el) => {
+    const err = (m) => { const box = $('#cerr', el); box.hidden = false; box.textContent = m; };
+    $('#mhelp', el).onclick = (ev) => { ev.preventDefault(); mailTmp = $('#me', el).value; ayudaClaveApp(mailTmp); };
+    $('#mok', el).onclick = async () => {
+      const email = $('#me', el).value.trim().toLowerCase(), pass = $('#mp', el).value.replace(/\s+/g, ''), host = $('#mh', el).value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err('Escribe un correo válido.');
+      if (/@(outlook|hotmail|live)\./.test(email) && !host) return err('Outlook y Hotmail ya no permiten contraseñas de aplicación para leer el correo. Usa un Gmail, Yahoo o iCloud donde te lleguen las alertas, o el script de Google.');
+      if (pass.length < 8) return err('Pega la contraseña de aplicación que creaste (en Gmail son 16 letras).');
+      const b = $('#mok', el); b.disabled = true; b.textContent = 'Conectando…'; $('#cerr', el).hidden = true;
+      try {
+        const r = await Jym.mailConnect({ email, password: pass, host });
+        const dias = +$('#cdes', el).value;
+        const desde = dias === 0 ? Date.now() : Date.now() - dias * 864e5;
+        const prev = correoCfg();
+        setCorreo({ modo: 'imap', email: r.email, host: r.host, hostManual: !!host, desde: prev.modo === 'imap' && prev.email === r.email ? prev.desde : desde, min: prev.min, extra: prev.extra, last: 0, err: '' });
+        await permisoNotif(); correoNativo({ reset: correoCfg().desde });
+        mailTmp = ''; closeSheet(); toast('Correo conectado'); await syncCorreo(true); refrescarDet();
+      } catch (e) { b.disabled = false; b.textContent = 'Conectar'; err(errMail(e)); }
+    };
+  });
+}
+function ayudaClaveApp(email) {
+  const d = (String(email).split('@')[1] || 'gmail.com').toLowerCase();
+  const yahoo = /yahoo|ymail|rocketmail/.test(d), icloud = /icloud|me\.com|mac\.com/.test(d);
+  const url = yahoo ? 'https://login.yahoo.com/account/security' : icloud ? 'https://account.apple.com' : 'https://myaccount.google.com/apppasswords';
+  const pasos = yahoo
+    ? '<li>Entra a la seguridad de tu cuenta de Yahoo.</li><li>Toca <b>Generar contraseña de aplicación</b>, ponle de nombre "JyM" y cópiala.</li>'
+    : icloud
+      ? '<li>Entra a tu cuenta de Apple → <b>Inicio de sesión y seguridad</b>.</li><li>Toca <b>Contraseñas específicas de app</b>, crea una llamada "JyM" y cópiala.</li>'
+      : '<li>Tu cuenta de Google debe tener la <b>verificación en dos pasos</b> activada (Seguridad → Verificación en dos pasos).</li><li>Abre <b>Contraseñas de aplicaciones</b> con el botón de abajo.</li><li>Escribe de nombre "JyM Contable" y toca <b>Crear</b>.</li><li>Copia las 16 letras que aparecen (con o sin espacios) y pégalas en JyM.</li>';
+  openSheet(`<h3>Crear una contraseña de aplicación</h3><p class="sub">Es una contraseña especial que solo sirve para que una app lea tu correo. Puedes borrarla cuando quieras desde tu cuenta, y JyM dejará de tener acceso.</p>
+    <ol class="steps" style="padding-left:20px;line-height:1.55;color:var(--ink-2)">${pasos}</ol>
+    <button class="btn block" id="hgo">Abrir mi cuenta</button><button class="btn ghost block" id="hback" style="margin-top:8px">Volver</button>`, (el) => {
+    $('#hgo', el).onclick = () => openUrl(url);
+    $('#hback', el).onclick = () => mailSheet();
+  });
+}
+function cerrarCorreo(done) {
+  const c = correoCfg();
+  if (!confirm(`¿Cerrar sesión de ${c.email || 'tu correo'}? JyM borra de este celular el correo y la contraseña de aplicación y deja de revisar. Los movimientos ya traídos se conservan.`)) return;
+  (NATIVE ? Jym.mailDisconnect() : Promise.resolve()).catch(() => {}).finally(() => {
+    localStorage.removeItem(CORREO_KEY);
+    toast('Sesión del correo cerrada'); refrescarDet();
+  });
+}
+function extraSheet(done) {
+  const c = correoCfg();
+  openSheet(`<h3>Otros bancos o remitentes</h3><p class="sub">JyM ya reconoce Bancolombia, BBVA, Nequi, Daviplata, Davivienda, Bre-B, Banco de Bogotá, Occidente, Popular, AV Villas, Colpatria, Itaú, Falabella, Caja Social, Lulo, Nu, RappiPay, Movii, Dale, Agrario y otros. Si tu banco no aparece, escribe una palabra de la dirección que envía las alertas.</p>
+    <label class="f">Remitentes adicionales (separados por coma)<input id="xr" autocapitalize="off" spellcheck="false" placeholder="ej: mibanco, alertas@cooperativa.com" value="${esc(c.extra || '')}"></label>
+    <button class="btn block" id="xok">Guardar</button>`, (el) => {
+    $('#xok', el).onclick = () => { setCorreo({ ...correoCfg(), extra: $('#xr', el).value.trim() }); correoNativo(); closeSheet(); toast('Guardado'); done && done(); };
+  });
 }
 function correoSheet(done) {
   const c = correoCfg();
@@ -1933,7 +2024,8 @@ function correoSheet(done) {
         if (!r || !r.ok) throw new Error(r && r.error === 'clave' ? 'La clave no coincide con la del script. Ejecuta "instalar" y copia la clave que aparece.' : 'Respuesta inesperada del script');
         const dias = $('#cdes', el) ? +$('#cdes', el).value : null;
         const desde = dias === null ? c.desde : dias === 0 ? Date.now() : Date.now() - dias * 864e5;
-        setCorreo({ ...c, url, desde, last: 0, err: '' });
+        if (NATIVE && c.modo === 'imap') await Jym.mailDisconnect().catch(() => {});
+        setCorreo({ ...c, modo: 'script', email: '', url, desde, last: 0, err: '' });
         await permisoNotif(); correoNativo({ reset: desde || Date.now() });
         closeSheet(); toast('Correo conectado'); await syncCorreo(true); done && done();
       } catch (e) { b.disabled = false; b.textContent = 'Probar y guardar'; err(((e && e.message) || 'No hubo respuesta. Revisa tu conexión a internet e inténtalo de nuevo.') + (id.length < 60 && /sesi/.test((e && e.message) || '') ? ' Además, el código de esa URL es corto, como el de la implementación de prueba: en Gestionar implementaciones elige la implementación activa con número de versión.' : '')); }
