@@ -115,6 +115,21 @@ public class JymPlugin extends Plugin {
                 .addOnSuccessListener(t -> {
                     JSObject r = new JSObject();
                     r.put("text", t.getText());
+                    // Cada línea con sus 4 esquinas: la app rearma los renglones como en el papel
+                    JSArray lines = new JSArray();
+                    for (com.google.mlkit.vision.text.Text.TextBlock b : t.getTextBlocks()) {
+                        for (com.google.mlkit.vision.text.Text.Line l : b.getLines()) {
+                            android.graphics.Point[] cp = l.getCornerPoints();
+                            if (cp == null || cp.length < 4) continue;
+                            JSObject o = new JSObject();
+                            o.put("t", l.getText());
+                            JSArray pts = new JSArray();
+                            for (android.graphics.Point q : cp) { JSArray xy = new JSArray(); xy.put(q.x); xy.put(q.y); pts.put(xy); }
+                            o.put("p", pts);
+                            lines.put(o);
+                        }
+                    }
+                    r.put("lines", lines);
                     call.resolve(r);
                     try { new File(getContext().getCacheDir(), "factura.jpg").delete(); } catch (Exception ignored) {}
                 })

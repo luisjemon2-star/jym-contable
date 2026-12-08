@@ -384,3 +384,4 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .wwrap.efe .wcard .wn { padding-right: 52px; }
 .hero-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; display: block; }
 .hero .split .hero-link { display: flex; flex-direction: column; }
+.leido { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; background: var(--fog); color: var(--ink); border-radius: 10px; padding: 10px 12px; max-height: 45vh; overflow: auto; margin: 0 0 12px; }

@@ -19,7 +19,7 @@ import {
 } from './engine.js';
 import { barChart, lineChart, donut, pairBars, bindCharts, SERIE, SEQ } from './charts.js';
 import { parseAviso, esDuplicado, esParTraslado } from './detect.js';
-import { parseFactura, parseTextoFactura, parseItems, detalleFactura } from './factura.js';
+import { parseFactura, renglones, detalleFactura } from './factura.js';
 import { registerPlugin, CapacitorHttp } from '@capacitor/core';
 import SCRIPT_CORREO from './jym-correo.gs?raw';
 const Jym = registerPlugin('Jym');
@@ -186,7 +186,7 @@ function leerFactura(cuenta) {
       if (!NATIVE) return toast('Disponible en la app instalada en el celular');
       try {
         const r = k === 'qr' ? await Jym.scanQr() : await Jym.scanFoto();
-        usarFactura(r.text || '', cuenta, k);
+        usarFactura(r.text || '', cuenta, k, r.lines || []);
       } catch (e) {
         if (e && e.code === 'cancel') return;
         toast(k === 'qr' ? 'No se pudo abrir el lector de QR. Revisa que Google Play services esté actualizado.' : 'No se pudo leer la foto. Intenta con buena luz y la factura completa.');
@@ -194,26 +194,44 @@ function leerFactura(cuenta) {
     }));
   });
 }
-const resumenFactura = (f) => [f.numero && `Factura ${f.numero}`, f.nit && `NIT ${f.nit}`, `Total ${money(f.monto)}`, f.iva && `IVA ${money(f.iva)}`, f.impoconsumo && `Impoconsumo ${money(f.impoconsumo)}`].filter(Boolean).join(' · ');
+const resumenFactura = (f) => [f.numero && `Factura ${f.numero}`, f.nit && `NIT ${f.nit}`, `Total ${money(f.monto)}`, f.subtotal && f.subtotal !== f.monto && `Subtotal ${money(f.subtotal)}`, f.descuento && `Descuento ${money(f.descuento)}`, f.iva && `IVA ${money(f.iva)}`, f.impoconsumo && `Impoconsumo ${money(f.impoconsumo)}`, f.propina && `Propina ${money(f.propina)}`].filter(Boolean).join(' · ');
 // Completa los productos de una factura leída por QR con una foto (el QR no los trae)
 async function productosConFoto(d) {
-  let txt = '';
+  let txt = '', lines = [];
   if (NATIVE) {
-    try { txt = (await Jym.scanFoto()).text || ''; } catch (e) { if (!(e && e.code === 'cancel')) toast('No se pudo leer la foto'); return; }
+    try { const r = await Jym.scanFoto(); txt = r.text || ''; lines = r.lines || []; } catch (e) { if (!(e && e.code === 'cancel')) toast('No se pudo leer la foto'); return; }
   } else {
     txt = prompt('Pega el texto de la factura (en el celular se usa la cámara):') || '';
   }
-  const f = d.p.factura, items = parseItems(txt);
-  if (!items.length) return toast('No encontré productos en la foto. Intenta con buena luz y la lista completa.');
+  const f = d.p.factura, o = parseFactura(txt, lines) || {}, items = o.items || [];
+  d.leido = ((lines.length ? renglones(lines) : '') || txt).slice(0, 4000);
+  if (!items.length) { save(); return toast('No encontré productos en la foto. Intenta con buena luz y la lista completa.'); }
   f.items = items;
-  if (!f.numero) { const o = parseTextoFactura(txt); if (o && o.numero) f.numero = o.numero; }
-  if (/^NIT /.test(d.p.comercio)) { const o = parseTextoFactura(txt); if (o && o.comercio) d.p.comercio = o.comercio; }
+  if (!f.numero && o.numero) f.numero = o.numero;
+  if (/^NIT /.test(d.p.comercio) && o.comercio) d.p.comercio = o.comercio;
   d.p.texto = resumenFactura(f);
   save(); clasificar(d.id); toast(`${items.length} producto${items.length === 1 ? '' : 's'} leído${items.length === 1 ? '' : 's'}`);
 }
-function usarFactura(texto, cuenta, origen) {
-  const f = parseFactura(texto);
-  if (!f) return toast(origen === 'foto' ? 'No encontré el total en la foto. Acércate y que se vea la palabra TOTAL.' : 'No encontré datos de factura en ese texto');
+async function copiar(t) {
+  try { await navigator.clipboard.writeText(t); } catch { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); document.execCommand('copy'); x.remove(); }
+  toast('Copiado');
+}
+// Cuenta sugerida según el medio de pago impreso en la factura (si se leyó desde el inicio)
+function cuentaPorPago(pago) {
+  const A = (S.accounts || []).filter((a) => a.activo !== false);
+  if (pago === 'efectivo') return (A.find((a) => a.sub === 'efectivo' || a.name === 'EFECTIVO') || {}).name || '';
+  if (pago === 'nequi') return (A.find((a) => /nequi/i.test(a.name)) || {}).name || '';
+  if (pago === 'daviplata') return (A.find((a) => /daviplata/i.test(a.name)) || {}).name || '';
+  return '';
+}
+function usarFactura(texto, cuenta, origen, lines = []) {
+  const f = parseFactura(texto, lines);
+  const leido = ((lines.length ? renglones(lines) : '') || texto).slice(0, 4000);
+  if (!f) {
+    if (origen !== 'foto') return toast('No encontré datos de factura en ese texto');
+    // no se encontró el total: se muestra lo que se leyó, para revisar o pedir ayuda
+    return openSheet(`<h3>No encontré el total</h3><p class="sub">Acércate a la factura, con buena luz y sin sombras, y que se vea la palabra TOTAL. Esto fue lo que se leyó:</p><pre class="leido">${esc(leido)}</pre><button class="btn block" id="lfcp">Copiar texto leído</button>`, (e2) => { $('#lfcp', e2).onclick = () => copiar(leido); });
+  }
   const conValor = (monto) => {
     if (monto) { f.monto = monto; if (!f.subtotal) f.subtotal = monto; }
     S.facNits = S.facNits || {};
@@ -221,8 +239,9 @@ function usarFactura(texto, cuenta, origen) {
     const it = {
       id: 'f' + uid(), ts: Date.now(), pkg: 'factura', app: f.origen === 'qr' ? 'Factura electrónica' : 'Factura',
       title: f.numero ? 'Factura ' + f.numero : 'Factura', text: texto.slice(0, 1500), estado: 'pendiente',
-      p: { monto: f.monto, dir: 'out', cuenta: cuenta || '', comercio: nombre, tipo: 'gasto', fecha: f.fecha || today(), factura: f,
+      p: { monto: f.monto, dir: 'out', cuenta: cuenta || cuentaPorPago(f.pago), comercio: nombre, tipo: 'gasto', fecha: f.fecha || today(), factura: f,
         texto: resumenFactura(f) },
+      leido,
     };
     S.detectados = S.detectados || []; S.detectados.push(it); save(); updateBadge();
     clasificar(it.id);
@@ -2187,19 +2206,20 @@ function clasificar(id) {
   if (d.estado === 'registrado') { const m = S.movs.find((x) => x.id === d.movId); return m ? movDetail(m.id) : toast('Ya se registró'); }
   openSheet(`<h3>${p.dir === 'in' ? '+' : '-'}${money(p.monto)}</h3><p class="sub">${esc(d.app)} · ${fdate(p.fecha, true)}</p>
     <div class="panel pad" style="background:var(--fog);margin-bottom:14px;font-size:.88rem;color:var(--ink-2)">${esc(p.texto)}</div>
-    ${parDe(d) ? `<div class="verdict good" style="margin:0 0 12px">Parece un traslado entre tus cuentas: sale de ${esc(p.dir === 'out' ? p.cuenta : parDe(d).p.cuenta) || '—'} y llega a ${esc(p.dir === 'out' ? parDe(d).p.cuenta : p.cuenta) || '—'}.</div>` : ''}${p.factura ? `<div class="panel pad" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b style="font-size:.9rem">Productos</b>${NATIVE || !(p.factura.items || []).length ? `<button class="link" id="clprod">${(p.factura.items || []).length ? 'Volver a leer' : 'Leer productos con una foto'}</button>` : ''}</div><p class="hint" style="margin:6px 0 0">${(p.factura.items || []).length ? esc(p.factura.items.join(', ')) : 'El código QR no trae los productos. Toma una foto de la factura para agregarlos al detalle, o escríbelos al registrar.'}</p></div>` : ''}<div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
+    ${parDe(d) ? `<div class="verdict good" style="margin:0 0 12px">Parece un traslado entre tus cuentas: sale de ${esc(p.dir === 'out' ? p.cuenta : parDe(d).p.cuenta) || '—'} y llega a ${esc(p.dir === 'out' ? parDe(d).p.cuenta : p.cuenta) || '—'}.</div>` : ''}${p.factura && p.factura.revisar ? '<div class="verdict bad" style="margin:0 0 12px">Revisa el valor: no pude confirmar que el total cuadre con el subtotal, los impuestos o el pago.</div>' : ''}${p.factura ? `<div class="panel pad" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b style="font-size:.9rem">Productos</b>${NATIVE || !(p.factura.items || []).length ? `<button class="link" id="clprod">${(p.factura.items || []).length ? 'Volver a leer' : 'Leer productos con una foto'}</button>` : ''}</div><p class="hint" style="margin:6px 0 0">${(p.factura.items || []).length ? esc(p.factura.items.join(', ')) : 'El código QR no trae los productos. Toma una foto de la factura para agregarlos al detalle, o escríbelos al registrar.'}</p>${d.leido ? '<button class="link" id="clleido" style="margin-top:8px">Ver texto leído</button>' : ''}</div>` : ''}<div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
     <div class="sec-h"><h2>¿Qué fue?</h2></div>
     <div class="panel" style="padding:0 12px">${TIPOS_CLAS.map(([k, l, s]) => `<button class="row" data-cl="${k}"><div class="t"><b>${l}${k === p.tipo ? ' <i class="pill green" style="font-style:normal;margin-left:6px">sugerido</i>' : ''}</b><span>${s}</span></div><span class="link">›</span></button>`).join('')}</div>
     <div class="actions"><button class="btn ghost" id="clign">Ignorar</button><button class="btn ghost" id="clx">Después</button></div>`, (el) => {
     $('#clx', el).onclick = closeSheet;
     if ($('#clprod', el)) $('#clprod', el).onclick = () => productosConFoto(d);
+    if ($('#clleido', el)) $('#clleido', el).onclick = () => openSheet(`<h3>Texto leído de la factura</h3><p class="sub">Así quedó la factura después de leerla. Si algún dato salió mal, puedes copiarlo y enviarlo para mejorar el lector.</p><pre class="leido">${esc(d.leido)}</pre><button class="btn block" id="lfcp">Copiar texto leído</button><button class="btn ghost block" id="lfback" style="margin-top:8px">Volver</button>`, (e2) => { $('#lfcp', e2).onclick = () => copiar(d.leido); $('#lfback', e2).onclick = () => clasificar(d.id); });
     $('#clign', el).onclick = () => { d.estado = 'ignorado'; const pr = parDe(d); if (pr && pr.estado === 'pendiente') pr.estado = 'ignorado'; save(); closeSheet(); render(); toast('Movimiento ignorado'); };
     $$('[data-cl]', el).forEach((b) => (b.onclick = () => {
       const k = b.dataset.cl, desc = [p.comercio, `(aviso ${d.app})`].filter(Boolean).join(' ');
       let base = { n: Math.round(p.monto * 100) / 100, f: p.fecha, m: desc, _det: d.id };
       if (p.factura) {
         // Factura: subtotal, IVA (5 % o 19 % según la proporción) e impoconsumo por separado
-        const fc = p.factura, sub = fc.subtotal || p.monto, iva5 = fc.iva && sub && fc.iva / sub < 0.1;
+        const fc = p.factura, sub = Math.round((p.monto - (fc.iva || 0) - (fc.impoconsumo || 0)) * 100) / 100 || p.monto, iva5 = fc.iva && sub && fc.iva / sub < 0.1; // valor = total pagado − impuestos (ya descuenta el descuento e incluye la propina)
         base = { n: sub, o: iva5 ? fc.iva : 0, p: iva5 ? 0 : fc.iva || 0, r: fc.impoconsumo || 0, f: p.fecha, m: detalleFactura(fc) || (fc.nit ? 'Factura NIT ' + fc.nit : 'Factura'), i: /^NIT /.test(p.comercio) ? '' : p.comercio, _det: d.id };
       }
       if (k === 'activo') return compraActivoForm({ valor: Math.round(p.monto), fecha: p.fecha, medio: p.cuenta, desc: p.factura ? ((p.factura.items || [])[0] || p.comercio) : p.comercio, _det: d.id });
