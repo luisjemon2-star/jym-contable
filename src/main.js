@@ -113,6 +113,18 @@ function migrate() {
   }
   setUvt(S.settings.uvt);
   setParams(S.params); setGmfAccounts(S.accounts);
+  // 1.9.3: desde la 1.8.1 los movimientos nuevos quedaban sin 4x1000 (se calculaba antes del total).
+  // Se recalcula una sola vez para los movimientos desde el 6 de diciembre de 2026 que quedaron en 0.
+  if (!S.settings.gmfFix193) {
+    let n = 0, valor = 0;
+    for (const m of [...S.movs].sort((a, b) => (a.f || '').localeCompare(b.f || ''))) {
+      if ((m.f || '') < '2026-12-06' || (+m.q || 0) !== 0) continue;
+      const q = calcGMF(m, S.movs);
+      if (q > 0) { m.q = q; m.s = totalOf(m); n++; valor += q; }
+    }
+    S.settings.gmfFix193 = true;
+    if (n) gmfCorregidos = { n, valor };
+  }
 }
 
 // ---------- Clasificación visual de un movimiento ----------
@@ -2570,6 +2582,7 @@ async function renderAjustes() {
 
 // ---------- Arranque ----------
 // Animación de apertura (está en index.html para que se vea desde el primer instante): dura ~3 s y se salta tocándola
+let gmfCorregidos = null;
 function hideSplash() {
   const sp = document.getElementById('splash'); if (!sp) return;
   const quitar = () => { if (!sp.isConnected || sp.classList.contains('out')) return; sp.classList.add('out'); setTimeout(() => { sp.remove(); document.documentElement.classList.remove('cargando'); }, 320); };
@@ -2582,6 +2595,7 @@ applyTheme();
 if (S) processDue();
 render();
 hideSplash();
+if (gmfCorregidos) { save(); setTimeout(() => toast(`Se agregó el 4x1000 que faltaba en ${gmfCorregidos.n} movimiento${gmfCorregidos.n === 1 ? '' : 's'} (${money(gmfCorregidos.valor)})`), 3300); }
 applySecure();
 correoNativo();
   showLock(() => { revisarDetectados(); syncCorreo(true); });

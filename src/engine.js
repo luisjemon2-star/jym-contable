@@ -75,7 +75,8 @@ function salida(m, A) {
   if (U(m.g) !== A) return 0;
   const e = U(m.e), d = U(m.d);
   if (e.startsWith('AVANCE TC') || d === 'INGRESO') return 0;
-  return bankEffect({ ...m, q: 0 }, A) < 0 ? (+m.n || 0) : 0;
+  // el total (s) aún puede no estar calculado cuando se crea el movimiento: se usa el valor (n)
+  return bankEffect({ ...m, q: 0, s: +m.s || +m.n || 0 }, A) < 0 ? (+m.n || 0) : 0;
 }
 // Lo usado del cupo exento en el mes del movimiento, contando solo lo anterior a él
 function usadoMes(movs, cuentas, m) {
@@ -109,7 +110,7 @@ export function gmfResumen(movs, accounts, mes) {
   const uvt = uvtDe(mes.slice(0, 4));
   const delMes = movs.filter((x) => (x.f || '').slice(0, 7) === mes);
   const sal = (n) => delMes.reduce((s, x) => s + salida(x, U(n)), 0);
-  const mov = (n) => delMes.reduce((s, x) => s + Math.abs(bankEffect({ ...x, q: 0 }, U(n))), 0);
+  const mov = (n) => delMes.reduce((s, x) => s + Math.abs(bankEffect({ ...x, q: 0, s: +x.s || +x.n || 0 }, U(n))), 0);
   const banks = (accounts || []).filter((a) => a.type === 'bank');
   const exentas = banks.filter((a) => gmfTipoDe(a) === 'exenta');
   const pagado = delMes.reduce((s, x) => s + (+x.q || 0), 0);
