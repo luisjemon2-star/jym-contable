@@ -202,6 +202,15 @@ export function pyg(movs, desde, hasta, activosFijos = []) {
   return { ingresos, costos, bruta, gastos, operacional, financieros, gmf, neta, porIngreso, porGasto, porCosto };
 }
 
+// Lo que realmente se abona a una deuda o anticipo: el total menos el 4x1000, que es un gasto bancario aparte
+// (va a gastos financieros). Los movimientos importados del Excel (id "x123") ya traían el 4x1000 descontado
+// del valor pagado, así que conservan su regla para no mover los saldos ya cuadrados.
+export const esDelExcel = (m) => /^x\d+$/.test(String(m.id || ''));
+export function abonoNeto(m) {
+  const s = +m.s || 0, q = +m.q || 0;
+  return esDelExcel(m) ? s : s - q;
+}
+
 // Cuentas por cobrar y por pagar por tercero (lógica de hojas CXC / CXP).
 // AJUSTE: depuración que solo mueve la cartera (no toca bancos ni resultados).
 export function cartera(movs, terceros, hasta = '9999-12-31') {
@@ -214,7 +223,8 @@ export function cartera(movs, terceros, hasta = '9999-12-31') {
     const isC = d === 'PRESTAMOS' || d === 'INGRESO' || claseDe(m) === 'ingreso';
     const bag = isC ? cxc : cxp;
     bag[k] = bag[k] || { id: k, n: name(m.h, m.i), causado: 0, pagado: 0, movs: [], prestamo: 0 };
-    if (t === CAUS) { bag[k].causado += s; if (d === 'PRESTAMOS') bag[k].prestamo += s; } else { bag[k].pagado += s; if (d === 'PRESTAMOS') bag[k].prestamo -= s; }
+    const ab = t === CART ? abonoNeto(m) : s;
+    if (t === CAUS) { bag[k].causado += s; if (d === 'PRESTAMOS') bag[k].prestamo += s; } else { bag[k].pagado += ab; if (d === 'PRESTAMOS') bag[k].prestamo -= ab; }
     bag[k].movs.push(m);
   }
   const fin = (o) => Object.values(o).map((x) => ({ ...x, saldo: x.causado - x.pagado })).filter((x) => Math.abs(x.saldo) > 0.5).sort((a, b) => b.saldo - a.saldo);
@@ -231,7 +241,7 @@ export function anticipos(movs, terceros, hasta = '9999-12-31') {
     const e = U(m.e), t = U(m.t), g = U(m.g), s = +m.s || 0, k = m.h || m.i || '—';
     let bag = null, v = 0;
     if (e === ANT_REC && t !== CART) { bag = rec; v = t === AJUSTE ? -s : s; }
-    else if (e === ANT_ENT && t !== CART) { bag = ent; v = t === AJUSTE ? -s : s; }
+    else if (e === ANT_ENT && t !== CART) { bag = ent; v = t === AJUSTE ? -s : abonoNeto(m); }
     else if (t === CART && g === MED_ANT_CLI) { bag = rec; v = -s; }
     else if (t === CART && g === MED_ANT_PRO) { bag = ent; v = -s; }
     if (!bag) continue;
