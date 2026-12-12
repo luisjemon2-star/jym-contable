@@ -16,6 +16,7 @@
  *  6. En JyM Contable → Informes → Ajustes → Sincronizar entre celulares, pega el enlace y la clave.
  */
 
+// Versión 2: consulta rápida de cambios (sincronización casi inmediata).
 const ARCHIVO = 'JyM Contable - sincronizacion (cifrado).json';
 
 function instalar() {
@@ -61,8 +62,12 @@ function claveOk_(k) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (!claveOk_(p.k)) return salida({ ok: false, error: 'clave' });
+  if (p.op === 'rev') { // consulta rápida (la app la hace cada pocos segundos mientras está abierta)
+    const r = PropertiesService.getScriptProperties().getProperty('REV');
+    if (r != null) return salida({ ok: true, rev: Number(r) });
+    const d0 = leer_(); return salida({ ok: true, rev: d0.rev || 0 });
+  }
   const d = leer_();
-  if (p.op === 'rev') return salida({ ok: true, rev: d.rev || 0, ts: d.ts || 0, disp: d.disp || '' });
   return salida({ ok: true, rev: d.rev || 0, ts: d.ts || 0, disp: d.disp || '', datos: d.datos || null });
 }
 
@@ -82,6 +87,7 @@ function doPost(e) {
     const f = archivo_();
     if (f) f.setContent(txt);
     else PropertiesService.getScriptProperties().setProperty('ARCHIVO_ID', DriveApp.createFile(ARCHIVO, txt, 'application/json').getId());
+    PropertiesService.getScriptProperties().setProperty('REV', String(nuevo.rev));
     return salida({ ok: true, rev: nuevo.rev, ts: nuevo.ts });
   } finally {
     lock.releaseLock();

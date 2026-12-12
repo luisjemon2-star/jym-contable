@@ -585,7 +585,7 @@ const nombreDisp = () => (NATIVE ? 'Android' : /iPhone|iPad|iPod/.test(navigator
 let aplicandoSync = false, syncBusy = false, syncOtra = false, syncT = null, syncPend = false, syncEstado = '';
 function programarSync() {
   if (!syncCfg().url) return;
-  syncPend = true; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 4000);
+  syncPend = true; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 1500);
 }
 async function syncHttp(c, metodo, extra) {
   let status = 0, data;
@@ -2856,6 +2856,12 @@ correoNativo();
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
 if (S) setTimeout(() => syncNow(), 1500);
+// Con la app abierta, revisa cada 5 segundos si el otro celular guardó algo (consulta liviana: solo el número de revisión)
+setInterval(() => {
+  const c = syncCfg();
+  if (!S || !c.url || syncBusy || document.visibilityState !== 'visible' || !navigator.onLine) return;
+  syncHttp(c, 'GET', 'rev').then((i) => { const b = syncBase(); if (i && i.ok && (!b || i.rev !== b.rev)) syncNow(); }).catch(() => {});
+}, 5000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S) syncNow(); else if (document.visibilityState === 'hidden' && syncPend) { clearTimeout(syncT); syncNow(); } });
 if (NATIVE) {
   CapApp.addListener('pause', () => { hiddenAt = Date.now(); });
@@ -2869,4 +2875,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet, clasificar, payAsk, renderPresupuesto, finW: () => { W = null; }, syncNow, syncForm, syncCfg } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet, clasificar, payAsk, renderPresupuesto, finW: () => { W = null; }, syncNow, syncForm, syncCfg, save } };
