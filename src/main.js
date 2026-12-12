@@ -22,6 +22,8 @@ import { parseAviso, esDuplicado, esParTraslado } from './detect.js';
 import { parseFactura, renglones, detalleFactura } from './factura.js';
 import { registerPlugin, CapacitorHttp } from '@capacitor/core';
 import SCRIPT_CORREO from './jym-correo.gs?raw';
+import SCRIPT_SYNC from './jym-sync.gs?raw';
+import { unir, huellas, sinCambios, paraSync, cifrar, descifrar, derivarClave, nuevaSal } from './sync.js';
 const Jym = registerPlugin('Jym');
 
 const WEB_BUILD = typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : '';
@@ -59,6 +61,7 @@ function applyTheme() {
 mq.addEventListener?.('change', applyTheme);
 function save() {
   localStorage.setItem(KEY, JSON.stringify(S));
+  if (!aplicandoSync) programarSync();
   try { localStorage.setItem('jym.nombre', ((S.settings && S.settings.nombre) || '').trim().split(/\s+/)[0] || ''); } catch {}
   setGmfAccounts(S.accounts);
 }
@@ -572,6 +575,148 @@ function pickFile(cb) {
   inp.click();
 }
 
+// ---------- Sincronizar entre celulares (tu Google Drive, cifrado) ----------
+const SYNC_KEY = 'jym.sync', SYNC_BASE = 'jym.sync.base'; // solo en este celular, nunca en respaldos
+const syncCfg = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch { return {}; } };
+const setSyncCfg = (c) => localStorage.setItem(SYNC_KEY, JSON.stringify(c));
+const syncBase = () => { try { return JSON.parse(localStorage.getItem(SYNC_BASE)); } catch { return null; } };
+const setSyncBase = (b) => (b ? localStorage.setItem(SYNC_BASE, JSON.stringify(b)) : localStorage.removeItem(SYNC_BASE));
+const nombreDisp = () => (NATIVE ? 'Android' : /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'iPhone' : 'Web');
+let aplicandoSync = false, syncBusy = false, syncOtra = false, syncT = null, syncPend = false, syncEstado = '';
+function programarSync() {
+  if (!syncCfg().url) return;
+  syncPend = true; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 4000);
+}
+async function syncHttp(c, metodo, extra) {
+  let status = 0, data;
+  try {
+    if (metodo === 'GET') {
+      const url = `${c.url}${c.url.includes('?') ? '&' : '?'}k=${encodeURIComponent(c.k)}&op=${extra}&t=${Date.now()}`;
+      if (NATIVE) { const r = await CapacitorHttp.get({ url, responseType: 'text' }); status = r.status; data = r.data; }
+      else { const r = await fetch(url, { cache: 'no-store' }); status = r.status; data = await r.text(); }
+    } else {
+      const body = JSON.stringify({ k: c.k, ...extra });
+      if (NATIVE) { const r = await CapacitorHttp.post({ url: c.url, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: body, responseType: 'text' }); status = r.status; data = r.data; }
+      else { const r = await fetch(c.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body }); status = r.status; data = await r.text(); }
+    }
+  } catch (e) { throw new Error('Sin conexión con Google (' + ((e && e.message) || 'error de red') + ')'); }
+  let o = data && typeof data === 'object' ? data : null;
+  if (!o) { try { o = JSON.parse(String(data || '')); } catch {} }
+  if (o) { if (o.error === 'clave') throw new Error('La clave del script no es correcta. Cópiala de nuevo del registro de "instalar".'); return o; }
+  const txt = String(data || '');
+  if (/doPost|doGet/i.test(txt)) throw new Error('El script no tiene el código completo: pégalo de nuevo, guarda y crea una implementación nueva.');
+  if (/accounts\.google|ServiceLogin|Iniciar sesi|Sign in/i.test(txt)) throw new Error('Google pide iniciar sesión: en la implementación, "Quién tiene acceso" debe ser "Cualquier persona".');
+  if (/permiso|permission|autoriz|authoriz/i.test(txt)) throw new Error('El script no está autorizado: en el editor ejecuta "instalar" y acepta los permisos.');
+  if (status === 404) throw new Error('Google no encontró ese enlace (404). Copia de nuevo la URL que termina en /exec.');
+  throw new Error(`Google respondió ${status || ''} ${txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'sin datos'}`.trim());
+}
+function aplicarSync(datos) {
+  for (const k of Object.keys(datos)) S[k] = datos[k];
+  aplicandoSync = true; try { save(); } finally { aplicandoSync = false; }
+  afterDataChange(); updateBadge();
+  if ($('#sheetWrap').hidden && !locked) render();
+}
+async function syncNow(manual) {
+  const c = syncCfg(); if (!c.url || !c.llave || !S) return;
+  if (syncBusy) { syncOtra = true; return; }
+  syncBusy = true; syncPend = false; clearTimeout(syncT);
+  try {
+    for (let intento = 0; intento < 4; intento++) {
+      const base = syncBase();
+      const info = await syncHttp(c, 'GET', 'rev');
+      let rev = info.rev || 0;
+      if (!(base && rev === base.rev)) {
+        const full = await syncHttp(c, 'GET', 'leer');
+        rev = full.rev || 0;
+        if (full.datos) {
+          const R = await descifrar(full.datos, c.llave);
+          const { datos } = unir(base, S, R);
+          if (JSON.stringify(huellas(datos)) !== JSON.stringify(huellas(S))) { aplicarSync(datos); if (S && processDue()) aplicarSync(S); }
+          // si después de unir quedó igual a lo que hay en Drive, no hay nada que subir
+          if (JSON.stringify(huellas(S)) === JSON.stringify(huellas(R))) { setSyncBase({ rev, ...huellas(S) }); return syncOk(c, rev, manual); }
+        }
+      } else if (sinCambios(S, base)) return syncOk(c, rev, manual);
+      const r = await syncHttp(c, 'POST', { base: rev, disp: c.disp || nombreDisp(), datos: await cifrar(paraSync(S), c.llave, c.sal) });
+      if (r.ok) { setSyncBase({ rev: r.rev, ...huellas(S) }); return syncOk(c, r.rev, manual); }
+      if (r.error !== 'conflicto' && r.error !== 'ocupado') throw new Error('Google no guardó los datos (' + r.error + ')');
+      await new Promise((ok) => setTimeout(ok, 800));
+    }
+    throw new Error('El otro celular está guardando al mismo tiempo; intenta de nuevo en un momento.');
+  } catch (e) {
+    syncEstado = (e && e.message) || 'Error';
+    if (manual) toast(syncEstado);
+  } finally {
+    syncBusy = false; renderSyncBox();
+    if (syncOtra) { syncOtra = false; setTimeout(() => syncNow(), 800); }
+  }
+}
+function syncOk(c, rev, manual) {
+  const n = syncCfg(); n.rev = rev; n.ts = Date.now(); setSyncCfg(n); syncEstado = '';
+  if (manual) toast('Sincronizado');
+}
+function renderSyncBox() {
+  const el = $('#syncBox'); if (!el) return;
+  const c = syncCfg();
+  if (!c.url) {
+    el.innerHTML = `<div class="panel pad"><p class="hint" style="margin-top:0">Usa los mismos datos en tu Android y en tu iPhone. Se guardan cifrados en <b>tu</b> Google Drive con una clave que solo tú conoces.</p>
+      <button class="btn block" id="syncSet">Configurar sincronización</button></div>`;
+    $('#syncSet', el).onclick = () => syncForm();
+    return;
+  }
+  const hace = c.ts ? Math.round((Date.now() - c.ts) / 60000) : null;
+  el.innerHTML = `<div class="panel pad">
+      ${syncEstado ? `<div class="verdict bad" style="margin:0 0 10px">${esc(syncEstado)}</div>` : `<div class="verdict good" style="margin:0 0 10px">Sincronización activa en este ${esc(c.disp || nombreDisp())}</div>`}
+      <div class="kv"><span>Última sincronización</span><b>${syncBusy ? 'Sincronizando…' : hace == null ? '—' : hace < 1 ? 'Hace un momento' : hace < 60 ? `Hace ${hace} min` : fdate(new Date(c.ts).toISOString().slice(0, 10), true)}</b><span>Revisión</span><b class="num">${c.rev || 0}</b></div>
+      <div class="actions"><button class="btn ghost" id="syncOff">Desconectar</button><button class="btn" id="syncGo">Sincronizar ahora</button></div></div>`;
+  $('#syncGo', el).onclick = () => { syncEstado = ''; el.querySelector('.kv b').textContent = 'Sincronizando…'; syncNow(true); };
+  $('#syncOff', el).onclick = () => {
+    if (!confirm('Este celular deja de sincronizar. Tus datos se quedan aquí y en Drive. ¿Continuar?')) return;
+    localStorage.removeItem(SYNC_KEY); setSyncBase(null); syncEstado = ''; renderSyncBox(); toast('Sincronización desconectada');
+  };
+}
+function syncForm() {
+  const c = syncCfg();
+  openSheet(`<h3>Sincronizar entre celulares</h3><p class="sub">Haz esto en los dos celulares con el <b>mismo enlace, la misma clave del script y la misma clave de sincronización</b>.</p>
+    <div class="panel pad" style="background:var(--fog);margin-bottom:12px;font-size:.88rem">
+      <b>¿Aún no tienes el script?</b> En un computador entra a script.google.com → Nuevo proyecto, pega el código, ejecuta <b>instalar</b> e implementa como aplicación web (Cualquier persona).
+      <div class="actions" style="margin:10px 0 0"><button class="btn sm soft" id="syCopy">Copiar código del script</button>${NATIVE ? '<button class="btn sm ghost" id="syShare">Compartir</button>' : ''}</div></div>
+    <label class="f"><span>Enlace del script (termina en /exec)</span><input id="syU" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(c.url || '')}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="f"><span>Clave del script</span><input id="syK" value="${esc(c.k || '')}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="f"><span>Clave de sincronización (mínimo 8 caracteres)</span><input id="syP" type="password" autocomplete="new-password"></label>
+    <label class="f"><span>Escríbela otra vez</span><input id="syP2" type="password" autocomplete="new-password"></label>
+    <p class="hint">La clave de sincronización cifra tus datos antes de salir del celular. Guárdala bien: si la olvidas, los datos de Drive no se pueden abrir (los de cada celular no se pierden).</p>
+    <div id="syMsg"></div>
+    <button class="btn block" id="syGo">Conectar</button>`, (el) => {
+    $('#syCopy', el).onclick = () => copiar(SCRIPT_SYNC);
+    if ($('#syShare', el)) $('#syShare', el).onclick = async () => { try { const f = await Filesystem.writeFile({ path: 'jym-sincronizacion.gs.txt', data: SCRIPT_SYNC, directory: Directory.Cache, encoding: Encoding.UTF8 }); await Share.share({ title: 'Script JyM sincronización', files: [f.uri] }); } catch { toast('No se pudo compartir'); } };
+    $('#syGo', el).onclick = async () => {
+      const url = $('#syU', el).value.trim(), k = $('#syK', el).value.trim(), p1 = $('#syP', el).value, p2 = $('#syP2', el).value;
+      const msg = (t, ok) => ($('#syMsg', el).innerHTML = `<div class="verdict ${ok ? 'good' : 'bad'}" style="margin:0 0 10px">${esc(t)}</div>`);
+      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(url)) return msg('El enlace debe ser el de la aplicación web y terminar en /exec.');
+      if (!k) return msg('Pega la clave del script.');
+      if (p1.length < 8) return msg('La clave de sincronización debe tener al menos 8 caracteres.');
+      if (p1 !== p2) return msg('Las dos claves de sincronización no coinciden.');
+      const b = $('#syGo', el); b.disabled = true; b.textContent = 'Conectando…';
+      try {
+        const prueba = { url, k };
+        const full = await syncHttp(prueba, 'GET', 'leer');
+        let sal, llave, remoto = null;
+        if (full.datos) {
+          sal = full.datos.sal; llave = await derivarClave(p1, sal);
+          remoto = await descifrar(full.datos, llave); // valida la clave
+        } else { sal = nuevaSal(); llave = await derivarClave(p1, sal); }
+        if (remoto && S && S.movs && S.movs.length && !confirm(`Ya hay datos sincronizados desde ${full.disp || 'otro celular'}. Se unirán con los de este celular: lo que sea igual queda una sola vez y lo nuevo de cada lado se conserva. ¿Continuar?`)) { b.disabled = false; b.textContent = 'Conectar'; return; }
+        setSyncCfg({ url, k, sal, llave, disp: nombreDisp(), rev: 0 }); setSyncBase(null); syncEstado = '';
+        if (remoto && (!S || !S.movs || !S.movs.length)) { if (!S) initData(remoto); else aplicarSync(unir(null, S, remoto).datos); }
+        await syncNow();
+        if (syncEstado) { b.disabled = false; b.textContent = 'Conectar'; return msg(syncEstado); }
+        closeSheet(); render();
+        toast(remoto ? 'Listo: este celular quedó sincronizado' : 'Listo. Ahora configura el otro celular con los mismos datos y la misma clave');
+      } catch (e) { b.disabled = false; b.textContent = 'Conectar'; msg((e && e.message) || 'No se pudo conectar'); }
+    };
+  });
+}
+
 // ---------- Rango de fechas (igual que la hoja BANCOS) ----------
 function rangeChip() {
   const { desde, hasta } = S.settings;
@@ -1047,8 +1192,9 @@ function processDue() {
     p.occ = p.occ || {};
     for (const o of occurrences(p, t)) {
       if (o.st.causadoId || o.st.omitida) continue;
-      const mv = { id: uid(), f: o.causa, d: p.d, e: p.e, t: CAUS, g: '', h: p.h || '', i: p.i || p.nombre, m: p.nombre, n: p.valor, o: 0, p: 0, q: 0, r: 0 };
-      mv.s = totalOf(mv); ensureTercero(mv); S.movs.push(mv);
+      // id fijo por programado y fecha: si los dos celulares lo causan, queda una sola vez al sincronizar
+      const mv = { id: `pc_${p.id}_${o.key}`, f: o.causa, d: p.d, e: p.e, t: CAUS, g: '', h: p.h || '', i: p.i || p.nombre, m: p.nombre, n: p.valor, o: 0, p: 0, q: 0, r: 0 };
+      mv.s = totalOf(mv); ensureTercero(mv); if (!S.movs.some((x) => x.id === mv.id)) S.movs.push(mv);
       p.occ[o.key] = { ...(p.occ[o.key] || {}), causadoId: mv.id }; n++;
     }
   }
@@ -2650,6 +2796,7 @@ async function renderAjustes() {
       <button class="row" data-par="cierre"><div class="t"><b>Comenzar año nuevo</b><span>Cerrar el año y pasar el resultado al patrimonio</span></div><span class="link">›</span></button></div></section>
     <section class="sec"><div class="sec-h"><h2>4x1000</h2></div><div id="gmfBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Seguridad</h2></div><div id="segBox"></div></section>
+    <section class="sec"><div class="sec-h"><h2>Sincronizar entre celulares</h2></div><div id="syncBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Avisos de tus bancos</h2></div><div id="detBox"></div></section>
     <section class="sec"><div class="sec-h"><h2>Apariencia</h2></div><div class="panel pad">
       <label class="f" style="margin:0"><span>Modo noche</span><div class="seg" id="tema">${[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, l]) => `<button data-v="${k}" class="${S.settings.tema === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -2670,7 +2817,7 @@ async function renderAjustes() {
   bindBack();
   $('#chk').onclick = async () => { await checkUpdate(true); $('#lv').textContent = latest ? latest.v : '—'; if (latest && newer(latest.v, VERSION)) openSheet(`<h3>Versión ${esc(latest.v)}</h3><p class="sub">Tienes la ${VERSION}. Descarga e instala la nueva APK; tus datos se conservan.</p><p style="white-space:pre-wrap;font-size:.9rem">${esc(latest.notes)}</p><button class="btn block" id="dl">Descargar e instalar</button>`, (el) => ($('#dl', el).onclick = () => openUrl(latest.url))); };
   $$('#tema [data-v]').forEach((b) => (b.onclick = () => { S.settings.tema = b.dataset.v; save(); applyTheme(); renderAjustes(); }));
-  renderGmf($('#gmfBox')); renderSeguridad($('#segBox')); renderDeteccion($('#detBox'));
+  renderGmf($('#gmfBox')); renderSeguridad($('#segBox')); renderDeteccion($('#detBox')); renderSyncBox();
   $$('[data-par]').forEach((b) => (b.onclick = () => { if (b.dataset.par === 'cierre') return cierreSheet(); informe = b.dataset.par; render(); window.scrollTo(0, 0); }));
   $('#impp').onclick = () => pickFile(() => toast('Ese archivo es un respaldo completo. Usa "Restaurar respaldo".'));
   if ($('#undop')) $('#undop').onclick = deshacerPaquete;
@@ -2708,6 +2855,8 @@ correoNativo();
   showLock(() => { revisarDetectados(); syncCorreo(true); });
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
+if (S) setTimeout(() => syncNow(), 1500);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S) syncNow(); else if (document.visibilityState === 'hidden' && syncPend) { clearTimeout(syncT); syncNow(); } });
 if (NATIVE) {
   CapApp.addListener('pause', () => { hiddenAt = Date.now(); });
   CapApp.addListener('resume', () => { lockOnResume(); if (S && processDue()) { render(); scheduleAll(); } else render(); revisarDetectados(); preguntarPago(); syncCorreo(); });
@@ -2720,4 +2869,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet, clasificar, payAsk, renderPresupuesto, finW: () => { W = null; } } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet, clasificar, payAsk, renderPresupuesto, finW: () => { W = null; }, syncNow, syncForm, syncCfg } };
