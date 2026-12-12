@@ -210,7 +210,11 @@ const resumenFactura = (f) => [f.numero && `Factura ${f.numero}`, f.nit && `NIT 
 // Completa los productos de una factura leída por QR con una foto (el QR no los trae)
 async function productosConFoto(d) {
   let txt = '', lines = [];
-  if (NATIVE) {
+  // Versión web (iPhone): guarda la app para que abra sin internet
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+// En iPhone, pide que el navegador no borre los datos guardados
+if (!NATIVE && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if (NATIVE) {
     try { const r = await Jym.scanFoto(); txt = r.text || ''; lines = r.lines || []; } catch (e) { if (!(e && e.code === 'cancel')) toast('No se pudo leer la foto'); return; }
   } else {
     txt = prompt('Pega el texto de la factura (en el celular se usa la cámara):') || '';
@@ -357,7 +361,7 @@ function renderOnb() {
       <div class="onb-grow"></div>
       <h1>Tus cuentas claras, en tu celular.</h1>
       <p class="lead">Registra lo que gastas y recibes, mira cuánto debes en tus tarjetas y sabe cómo vas cada mes.</p>
-      <ul class="onb-points"><li>Registra un gasto en segundos</li><li>Los correos de tu banco se anotan solos</li><li>Tus datos no salen de tu celular</li></ul>
+      <ul class="onb-points"><li>Registra un gasto en segundos</li><li>${NATIVE ? 'Los correos de tu banco se anotan solos' : 'Presupuesto y gráficas siempre al día'}</li><li>Tus datos no salen de tu celular</li></ul>
       <button class="btn block big" id="obGo">Empezar</button>
       <button class="btn ghost block onb-link" id="obImp">Ya tengo un respaldo</button>
       <p class="onb-ver">Versión ${VERSION}</p></div>`;
@@ -2038,7 +2042,7 @@ function showLock(after) {
   const el = $('#lock'); el.hidden = false;
   let pin = '', fails = +(sessionStorage.getItem('jym.fails') || 0), waitUntil = 0;
   const draw = (msg = '') => {
-    el.innerHTML = `<div class="lk"><img src="/icon.svg" alt="" width="56" height="56"><h2>JyM Contable</h2><p>${msg || 'Escribe tu PIN para entrar'}</p>
+    el.innerHTML = `<div class="lk"><img src="./icon.svg" alt="" width="56" height="56"><h2>JyM Contable</h2><p>${msg || 'Escribe tu PIN para entrar'}</p>
       <div class="dots">${[0, 1, 2, 3, 4, 5].slice(0, Math.max(4, c.len || 4)).map((i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
       <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
         <button data-k="bio" ${c.bio ? '' : 'style="visibility:hidden"'} aria-label="Usar huella o rostro"><svg viewBox="0 0 24 24"><path d="M12 11v4M8.5 8.5a5 5 0 0 1 8 3.5v2M7 12v2a5 5 0 0 0 3 4.6M17 17.5A5 5 0 0 1 14 19M5 9a8 8 0 0 1 14 0M4 13v-1"/></svg></button>
@@ -2603,6 +2607,7 @@ async function checkUpdate(manual) {
 }
 const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 function showUpdateBanner() {
+  if (!NATIVE) return; // la versión web siempre está al día
   const el = $('#updBanner'); if (!el || !latest || !newer(latest.v, VERSION)) return;
   el.innerHTML = `<div class="banner"><p>Versión <b>${esc(latest.v)}</b> disponible<br><span style="opacity:.7">Tienes la ${VERSION}</span></p><button class="btn sm" id="updGo" style="background:var(--amber);color:var(--ink)">Actualizar</button></div>`;
   $('#updGo').onclick = () => openUrl(latest.url);
