@@ -544,10 +544,16 @@ function mergeComplemento(c) {
   toast(`Presupuesto y terceros importados${nt ? ` · ${nt} terceros nuevos` : ''}`);
 }
 function pickFile(cb) {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  // Sin filtro de tipo: en iPhone un respaldo recibido por WhatsApp o correo puede llegar sin reconocerse como .json
+  // y quedaría en gris. Se acepta cualquier archivo y se revisa su contenido.
+  const inp = document.createElement('input'); inp.type = 'file';
+  inp.style.display = 'none'; document.body.appendChild(inp);
   inp.onchange = async () => {
     try {
-      const data = JSON.parse(await inp.files[0].text());
+      const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+      toast('Leyendo el respaldo…');
+      const txt = (await f.text()).replace(/^\uFEFF/, '').trim();
+      const data = JSON.parse(txt);
       if (data.tipo === 'complemento') return mergeComplemento(data);
       if (data.tipo === 'paquete' || data.tipo === 'paquete2') {
         if (!S) return toast('Primero carga tus datos');
