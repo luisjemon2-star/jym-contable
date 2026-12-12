@@ -210,15 +210,11 @@ function leerFactura(cuenta) {
     }));
   });
 }
-const resumenFactura = (f) => [f.numero && `Factura ${f.numero}`, f.nit && `NIT ${f.nit}`, `Total ${money(f.monto)}`, f.subtotal && f.subtotal !== f.monto && `Subtotal ${money(f.subtotal)}`, f.descuento && `Descuento ${money(f.descuento)}`, f.iva && `IVA ${money(f.iva)}`, f.impoconsumo && `Impoconsumo ${money(f.impoconsumo)}`, f.propina && `Propina ${money(f.propina)}`].filter(Boolean).join(' · ');
+const resumenFactura = (f) => [f.numero && `Factura ${f.numero}`, f.nit && `NIT ${f.nit}`, f.fecha && `Fecha ${fdate(f.fecha, true)}${f.hora ? ' ' + f.hora : ''}`, `Total ${money(f.monto)}`, f.subtotal && f.subtotal !== f.monto && `Subtotal ${money(f.subtotal)}`, f.descuento && `Descuento ${money(f.descuento)}`, f.iva && `IVA ${money(f.iva)}`, f.impoconsumo && `Impoconsumo ${money(f.impoconsumo)}`, f.propina && `Propina ${money(f.propina)}`].filter(Boolean).join(' · ');
 // Completa los productos de una factura leída por QR con una foto (el QR no los trae)
 async function productosConFoto(d) {
   let txt = '', lines = [];
-  // Versión web (iPhone): guarda la app para que abra sin internet
-if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
-// En iPhone, pide que el navegador no borre los datos guardados
-if (!NATIVE && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-if (NATIVE) {
+  if (NATIVE) {
     try { const r = await Jym.scanFoto(); txt = r.text || ''; lines = r.lines || []; } catch (e) { if (!(e && e.code === 'cancel')) toast('No se pudo leer la foto'); return; }
   } else {
     txt = prompt('Pega el texto de la factura (en el celular se usa la cámara):') || '';
@@ -236,6 +232,9 @@ async function copiar(t) {
   try { await navigator.clipboard.writeText(t); } catch { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); document.execCommand('copy'); x.remove(); }
   toast('Copiado');
 }
+// Tercero del maestro con ese NIT (con o sin dígito de verificación)
+const nitBase = (n) => String(n || '').split('-')[0].replace(/\D/g, '');
+const terceroPorNit = (nit) => { const b = nitBase(nit); return b ? (S.terceros || []).find((t) => nitBase(t.id) === b) : null; };
 // Cuenta sugerida según el medio de pago impreso en la factura (si se leyó desde el inicio)
 function cuentaPorPago(pago) {
   const A = (S.accounts || []).filter((a) => a.activo !== false);
@@ -255,7 +254,8 @@ function usarFactura(texto, cuenta, origen, lines = []) {
   const conValor = (monto) => {
     if (monto) { f.monto = monto; if (!f.subtotal) f.subtotal = monto; }
     S.facNits = S.facNits || {};
-    const nombre = (f.nit && S.facNits[f.nit]) || f.comercio || (f.nit ? 'NIT ' + f.nit : '');
+    const tN = terceroPorNit(f.nit);
+    const nombre = (tN && tN.n) || (f.nit && S.facNits[f.nit]) || f.comercio || (f.nit ? 'NIT ' + f.nit : '');
     const it = {
       id: 'f' + uid(), ts: Date.now(), pkg: 'factura', app: f.origen === 'qr' ? 'Factura electrónica' : 'Factura',
       title: f.numero ? 'Factura ' + f.numero : 'Factura', text: texto.slice(0, 1500), estado: 'pendiente',
@@ -268,10 +268,25 @@ function usarFactura(texto, cuenta, origen, lines = []) {
     clasificar(it.id);
   };
   if (f.monto) return conValor(0);
-  // QR que solo trae el enlace de la DIAN: falta el valor
-  openSheet(`<h3>¿Cuánto fue?</h3><p class="sub">El código solo trae el enlace de la factura en la DIAN (CUFE). Escribe el total pagado.</p>
-    <label class="f"><span>Total</span><input id="lfv" inputmode="numeric" placeholder="0"></label><button class="btn block" id="lfok">Continuar</button>`, (e2) => {
+  // QR que solo trae el enlace de la DIAN (CUFE): los valores no vienen en el código.
+  // Desde julio de 2026 la consulta en la DIAN pide la cédula o NIT y bloquea consultas automáticas,
+  // así que los datos se toman de una foto de la factura (comercio, NIT, valores, impuestos y productos).
+  openSheet(`<h3>Este QR solo trae el enlace de la DIAN</h3><p class="sub">El código no incluye los valores de la factura. Toma una foto de la factura y leo todos los datos: comercio, NIT, número, fecha, subtotal, impuestos, total y productos.</p>
+    ${NATIVE ? '<button class="btn block" id="lffoto">Tomar foto de la factura</button>' : ''}
+    <div class="sec-h" style="margin-top:14px"><h2>O escribe el total</h2></div>
+    <label class="f"><span>Total pagado</span><input id="lfv" inputmode="numeric" placeholder="0"></label><button class="btn ${NATIVE ? 'ghost ' : ''}block" id="lfok">Continuar</button>
+    ${f.url ? '<button class="link" id="lfdian" style="margin-top:12px">Ver la factura en la DIAN (te pide tu cédula)</button>' : ''}`, (e2) => {
     $('#lfok', e2).onclick = () => { const v = +$('#lfv', e2).value.replace(/[^\d]/g, ''); if (!v) return toast('Escribe el total'); conValor(v); };
+    if ($('#lffoto', e2)) $('#lffoto', e2).onclick = async () => {
+      try {
+        const r = await Jym.scanFoto();
+        const g = parseFactura(r.text || '', r.lines || []);
+        if (!g || !g.monto) return toast('No encontré el total en la foto. Intenta con buena luz y la factura completa.');
+        g.cufe = g.cufe || f.cufe; g.url = g.url || f.url;
+        usarFactura(r.text || '', cuenta, 'foto', r.lines || []);
+      } catch (e) { if (!(e && e.code === 'cancel')) toast('No se pudo leer la foto'); }
+    };
+    if ($('#lfdian', e2)) $('#lfdian', e2).onclick = () => window.open(f.url, '_blank');
   });
 }
 
@@ -2484,7 +2499,8 @@ function clasificar(id) {
       if (p.factura) {
         // Factura: subtotal, IVA (5 % o 19 % según la proporción) e impoconsumo por separado
         const fc = p.factura, sub = Math.round((p.monto - (fc.iva || 0) - (fc.impoconsumo || 0)) * 100) / 100 || p.monto, iva5 = fc.iva && sub && fc.iva / sub < 0.1; // valor = total pagado − impuestos (ya descuenta el descuento e incluye la propina)
-        base = { n: sub, o: iva5 ? fc.iva : 0, p: iva5 ? 0 : fc.iva || 0, r: fc.impoconsumo || 0, f: p.fecha, m: detalleFactura(fc) || (fc.nit ? 'Factura NIT ' + fc.nit : 'Factura'), i: /^NIT /.test(p.comercio) ? '' : p.comercio, _det: d.id };
+        const tN = terceroPorNit(fc.nit);
+        base = { n: sub, o: iva5 ? fc.iva : 0, p: iva5 ? 0 : fc.iva || 0, r: fc.impoconsumo || 0, f: fc.fecha || p.fecha, m: detalleFactura(fc) || (fc.nit ? 'Factura NIT ' + fc.nit : 'Factura'), i: tN ? tN.n : /^NIT /.test(p.comercio) ? '' : p.comercio, ...(tN ? { h: tN.id } : {}), _det: d.id };
       }
       if (k === 'activo') return compraActivoForm({ valor: Math.round(p.monto), fecha: p.fecha, medio: p.cuenta, desc: p.factura ? ((p.factura.items || [])[0] || p.comercio) : p.comercio, _det: d.id });
       if (k === 'pagotc') return movForm(null, 'pagotc', p.tarjeta ? 'CUOTA ' + p.tarjeta : '', { ...base, g: p.cuenta && !cards().some((c) => c.name === p.cuenta) ? p.cuenta : '' });
@@ -2506,6 +2522,13 @@ function marcarDetectado(detId, movId) {
   for (const x of S.detectados) if (x.de === detId) x.estado = 'duplicado';
   const fc = d.p && d.p.factura, mv = S.movs.find((x) => x.id === movId);
   if (fc && fc.nit && mv && mv.i) { S.facNits = S.facNits || {}; S.facNits[fc.nit] = mv.i; }
+  // Si el tercero se acaba de crear con el nombre de la factura, queda con el NIT de la factura como identificación
+  if (fc && fc.nit && mv && mv.h && !terceroPorNit(fc.nit)) {
+    const t = S.terceros.find((x) => x.id === mv.h);
+    if (t && /^T/.test(t.id) && S.movs.filter((x) => x.h === t.id).length === 1) {
+      const [b, dv] = String(fc.nit).split('-'); t.id = nitBase(b); if (dv) t.dv = dv; t.per = t.per || 'P.J'; t.tipo = t.tipo || 'Proveedor'; mv.h = t.id;
+    }
+  }
   const par = parDe(d);
   if (par && par.estado === 'pendiente') { par.estado = 'registrado'; par.movId = movId; }
 }
@@ -2855,6 +2878,9 @@ correoNativo();
   showLock(() => { revisarDetectados(); syncCorreo(true); });
 setupNotifications().then(() => S && scheduleAll());
 checkUpdate(false).then(() => tab === 'inicio' && showUpdateBanner());
+// Versión web (iPhone): guarda la app para que abra sin internet y pide que el navegador no borre los datos
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+if (!NATIVE && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (S) setTimeout(() => syncNow(), 1500);
 // Con la app abierta, revisa cada 5 segundos si el otro celular guardó algo (consulta liviana: solo el número de revisión)
 setInterval(() => {

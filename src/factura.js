@@ -35,21 +35,68 @@ function fechaDe(t) {
 const espaciar = (n) => String(n || '').replace(/\s+/g, '').replace(/^([A-Za-z]+)-?(\d)/, '$1 $2').trim();
 
 // ---------------- QR de la factura electrónica ----------------
+// Campos que traen los QR de la DIAN (anexo actual, anexo 2016, documento equivalente POS / CUDE y variantes
+// de los proveedores). El orden importa: los nombres más largos primero para no cortar "ValFacIm" como "ValFac".
+const QR_CAMPOS = {
+  numero: ['numerofactura', 'nrofactura', 'numfactura', 'numfac', 'numds', 'numdoc', 'numdocumento', 'prefijonumero'],
+  fecha: ['fechafactura', 'fechaemision', 'fecfac', 'fecds', 'fecemi', 'fecha'],
+  hora: ['horafactura', 'horfac', 'hords', 'hora'],
+  nit: ['nitfacturador', 'nitemisor', 'nitvendedor', 'nitofe', 'nitfac', 'nitobl', 'nit'],
+  adq: ['nitadquiriente', 'docadquiriente', 'nitadq', 'docadq', 'numadq'],
+  total: ['valortotalfactura', 'valortotal', 'valtolfac', 'valtotfac', 'valtotds', 'valfacim', 'valtotal', 'valtot', 'totalfactura', 'total'],
+  sub: ['valorfactura', 'valorbruto', 'subtotal', 'valfac', 'valds', 'valbruto'],
+  iva: ['valoriva', 'valiva', 'valimp1', 'iva'],
+  otro: ['valorotrosimpuestos', 'valotroim', 'valotrosim', 'valotrosimp', 'valimpconsumo', 'valinc', 'valimp2', 'valimp', 'inc', 'impoconsumo'],
+  cufe: ['cufe', 'cude', 'cuds', 'cuns', 'documentkey'],
+  url: ['qrcode', 'urlqr', 'url'],
+};
+const QR_ALIAS = Object.entries(QR_CAMPOS).flatMap(([k, v]) => v.map((a) => [a, k])).sort((x, y) => y[0].length - x[0].length);
+const QR_RE = new RegExp(`(?:^|[^A-Za-z0-9])(${QR_ALIAS.map((x) => x[0]).join('|')})\\s*[:=]`, 'gi');
+
+// Fecha del QR: 2026-12-12, 12/12/2026, o compacta 20261212 / 20261212143000 (anexo 2016)
+function fechaQr(v) {
+  const m = String(v || '').match(/\b(20\d{2})(\d{2})(\d{2})(\d{2})?(\d{2})?/);
+  if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) return { f: `${m[1]}-${m[2]}-${m[3]}`, h: m[4] ? `${m[4]}:${m[5] || '00'}` : '' };
+  return { f: fechaDe(String(v || '')), h: '' };
+}
+const numQr = (v) => { const s = String(v || '').trim().replace(/^\$\s*/, ''); return /^\d+(\.\d{1,2})?$/.test(s) ? +s : num(s); };
+
 export function parseQrDian(texto) {
-  const t = String(texto || '');
+  let t = String(texto || '').replace(/\r/g, '\n');
+  // QR en forma de enlace con parámetros (…?NumFac=…&ValTolFac=…): se separan los parámetros
+  if (/^https?:\/\//i.test(t.trim()) && /[?&][A-Za-z]+=/.test(t)) {
+    try { const u = new URL(t.trim()); t = [...u.searchParams].map(([k, v]) => `${k}=${v}`).join('\n') + '\n' + t; } catch {}
+  }
+  // Ubica cada campo conocido, esté en su propio renglón o todos seguidos en una sola línea
   const kv = {};
-  for (const m of t.matchAll(/([A-Za-z]{3,20})\s*[:=]\s*([^\n\r]*)/g)) kv[m[1].toLowerCase()] = m[2].trim();
-  const cufe = kv.cufe || kv.cude || kv.cuds || (t.match(/documentkey=([0-9a-f]{40,})/i) || [])[1] || '';
-  const total = num(kv.valtolfac || kv.valtotfac || kv.valtotal || kv.valtot);
-  if (!total && !cufe) return null;
-  const iva = num(kv.valiva);
-  const otro = num(kv.valotroim || kv.valinc || kv.valimp);
-  const sub = num(kv.valfac) || (total ? total - iva - otro : 0);
+  const marcas = [...t.matchAll(QR_RE)].map((m) => ({ k: m[1].toLowerCase(), ini: m.index + m[0].length, pos: m.index + m[0].indexOf(m[1]) }));
+  marcas.forEach((m, i) => {
+    const fin = i + 1 < marcas.length ? marcas[i + 1].pos : t.length;
+    let v = t.slice(m.ini, fin);
+    if (/^\s*\n/.test(v) === false) v = v.split('\n')[0];
+    v = v.replace(/^[\s"']+|[\s"',;|&]+$/g, '');
+    const campo = QR_ALIAS.find((a) => a[0] === m.k)[1];
+    if (v && kv[campo] == null) kv[campo] = v;
+  });
+  // Solo es QR de la DIAN si trae algún campo propio (NumFac, ValTolFac, NitFac…) o el CUFE/CUDE;
+  // palabras sueltas como "TOTAL:" o "NIT:" de un tiquete fotografiado no cuentan.
+  const GENERICOS = new Set(['total', 'iva', 'nit', 'fecha', 'hora', 'subtotal', 'inc', 'impoconsumo', 'url', 'numdoc']);
+  const propio = marcas.some((m) => !GENERICOS.has(m.k));
+  let cufe = (kv.cufe || '').match(/[0-9a-f]{40,}/i)?.[0] || '';
+  if (!cufe) cufe = (t.match(/documentkey=([0-9a-f]{40,})/i) || t.match(/\b([0-9a-f]{96})\b/i) || [])[1] || '';
+  const total = numQr(kv.total), iva = numQr(kv.iva), otro = numQr(kv.otro);
+  let sub = numQr(kv.sub);
+  if (!propio && !cufe) return null;
+  if (!total && !cufe && !sub) return null;
+  if (!sub && total) sub = total - iva - otro;
+  const fh = fechaQr(kv.fecha), hora = (String(kv.hora || '').match(/\d{1,2}:\d{2}/) || [])[0] || fh.h;
+  const url = (t.match(/https?:\/\/\S*dian\.gov\.co\S*/i) || [])[0] || (cufe ? `https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=${cufe}` : '');
+  const monto = total || (sub ? sub + iva + otro : 0);
   return {
-    origen: 'qr', monto: r2(total || sub + iva + otro), subtotal: r2(sub), iva: r2(iva), impoconsumo: r2(otro),
-    descuento: 0, propina: 0, fecha: fechaDe(kv.fecfac || kv.fecds || kv.fecha || ''),
-    nit: (kv.nitfac || kv.nitofe || kv.nit || '').replace(/[^\dKk-]/g, ''),
-    numero: espaciar(kv.numfac || kv.numds || kv.numdoc || ''), comercio: '', cufe, items: [], pago: '', revisar: !total,
+    origen: 'qr', monto: r2(monto), subtotal: r2(sub), iva: r2(iva), impoconsumo: r2(otro),
+    descuento: 0, propina: 0, fecha: fh.f, hora,
+    nit: String(kv.nit || '').replace(/[^\dKk-]/g, ''), adquiriente: String(kv.adq || '').replace(/[^\dKk-]/g, ''),
+    numero: espaciar(String(kv.numero || '').split(/\s{2,}/)[0]), comercio: '', cufe, url, items: [], pago: '', revisar: !monto,
   };
 }
 
@@ -306,9 +353,17 @@ export function parseTextoFactura(texto) {
 }
 
 export function parseFactura(texto, lines) {
-  const qr = parseQrDian(texto);
-  if (qr) return qr;
   const filas = lines && lines.length ? renglones(lines) : '';
+  if (filas) {
+    // Foto: manda la lectura de la foto (trae comercio y productos); del QR impreso solo se toma el CUFE
+    const a0 = parseTextoFactura(filas);
+    if (a0 && !a0.revisar) { const q = parseQrDian(texto); if (q && q.cufe) { a0.cufe = q.cufe; a0.url = q.url; } return a0; }
+    const q = parseQrDian(texto);
+    if (q && q.monto) return q;
+  } else {
+    const qr = parseQrDian(texto);
+    if (qr) return qr;
+  }
   if (filas) {
     const a = parseTextoFactura(filas);
     if (a && !a.revisar) return a;
