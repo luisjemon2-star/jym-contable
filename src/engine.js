@@ -391,9 +391,13 @@ export function presupuestoMes(movs, pres, ym, ingresoReal) {
   const qs = quincenas(ym), items = (pres && pres.items) || [];
   const conceptos = [...new Set(items.filter((i) => qs.some(([a, b]) => i.desde <= a && i.hasta >= b) || i.desde.startsWith(ym)).map((i) => i.concepto))];
   for (const i of items) if (!conceptos.includes(i.concepto)) conceptos.push(i.concepto);
+  // orden elegido por el usuario (mantener presionado y arrastrar); los conceptos nuevos van al final
+  const orden = (pres && pres.orden) || [];
+  if (orden.length) { const pos = (c) => { const k = orden.indexOf(c); return k < 0 ? 1e6 + conceptos.indexOf(c) : k; }; conceptos.sort((a, b) => pos(a) - pos(b)); }
   const rows = conceptos.map((c) => {
     const proy = qs.map(([a, b]) => items.filter((i) => i.concepto === c && i.desde <= a && i.hasta >= b).reduce((s, i) => s + (+i.valor || 0), 0));
-    const real = qs.map(([a, b]) => movs.filter((m) => m.f >= a && m.f <= b && U(m.e) === U(c) && (U(m.t) === CART || U(m.t) === PD)).reduce((s, m) => s + (+m.s || 0), 0));
+    // real = lo pagado; el 4x1000 es gasto financiero y no cuenta contra el rubro
+    const real = qs.map(([a, b]) => movs.filter((m) => m.f >= a && m.f <= b && U(m.e) === U(c) && (U(m.t) === CART || U(m.t) === PD)).reduce((s, m) => s + abonoNeto(m), 0));
     return { concepto: c, proy, real, proyMes: proy[0] + proy[1], realMes: real[0] + real[1] };
   }).filter((r) => r.proyMes || r.realMes || items.some((i) => i.concepto === r.concepto && i.desde.slice(0, 7) <= ym));
   const tot = (k, i) => rows.reduce((s, r) => s + (i == null ? r[k] : r[k][i]), 0);

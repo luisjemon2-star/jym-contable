@@ -14,7 +14,8 @@ function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Ma
 function ticks(min, max) {
   const top = niceMax(Math.max(max, 0)), bot = min < 0 ? -niceMax(-min) : 0;
   const step = niceMax((top - bot) / 4) || 1;
-  const out = []; for (let v = Math.floor(bot / step) * step; v <= top + 1e-6; v += step) out.push(v);
+  // la última marca siempre queda en o por encima del valor más alto (antes podía quedar por debajo y la línea se salía)
+  const out = []; for (let v = Math.floor(bot / step) * step; ; v += step) { out.push(v); if (v >= max - 1e-6 && v >= 0 && out.length > 1) break; if (out.length > 12) break; }
   return out;
 }
 export const legend = (series) => `<div class="lg">${series.map((s) => `<span><i style="background:${s.color}${s.dash ? ';height:2px;border-radius:0' : ''}"></i>${esc(s.name)}</span>`).join('')}</div>`;

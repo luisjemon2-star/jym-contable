@@ -255,6 +255,7 @@ function usarFactura(texto, cuenta, origen, lines = []) {
         texto: resumenFactura(f) },
       leido,
     };
+    const pg = progParaAviso(it); if (pg) it.prog = pg;
     S.detectados = S.detectados || []; S.detectados.push(it); save(); updateBadge();
     clasificar(it.id);
   };
@@ -1112,7 +1113,7 @@ function progForm(p0) {
   openSheet(html(), mountP);
 }
 // Flujo de confirmación de pago: ¿ya pagaste? -> ¿con qué medio? -> registro
-function payAsk(pid, key, direct = false) {
+function payAsk(pid, key, direct = false, pre = null) {
   const p = S.programados.find((x) => x.id === pid); if (!p) return;
   const o = occurrences(p, addDays(today(), 400)).find((x) => x.key === key); if (!o || o.st.pagadoId) return;
   if (!direct) {
@@ -1122,10 +1123,12 @@ function payAsk(pid, key, direct = false) {
       $('#si', el).onclick = () => payAsk(pid, key, true);
     });
   }
-  let medio = p.medio || '';
-  const html = () => `<h3>¿Con qué la pagaste?</h3><p class="sub">${esc(p.nombre)} · ${money(p.valor)}</p>
+  // si ya llegó el aviso del banco de este pago, se usan sus datos y se registra una sola vez
+  if (!pre) { const av = avisoDePago(pid, key, +p.valor || 0, o.pago, ''); if (av && Math.abs((new Date(av.p.fecha || today()) - new Date(o.pago)) / 864e5) <= 20) pre = { medio: av.p.cuenta, valor: Math.round(av.p.monto * 100) / 100, fecha: av.p.fecha, detId: av.id }; }
+  let medio = (pre && pre.medio) || p.medio || '';
+  const html = () => `<h3>¿Con qué la pagaste?</h3><p class="sub">${esc(p.nombre)} · ${money(p.valor)}</p>${pre && pre.detId ? '<div class="verdict good" style="margin:0 0 12px">Se usará el aviso de tu banco de este pago: queda registrado una sola vez.</div>' : ''}
     <label class="f"><span>Medio de pago</span><div class="chips">${S.accounts.map((a) => `<button class="chip ${medio === a.name ? 'on' : ''}" data-g="${esc(a.name)}">${esc(a.name)}</button>`).join('')}</div></label>
-    <div class="two"><label class="f"><span>Valor pagado</span><input id="vv" class="num" inputmode="decimal" value="${p.valor}"></label><label class="f"><span>Fecha de pago</span><input type="date" id="vf" value="${today()}"></label></div>
+    <div class="two"><label class="f"><span>Valor pagado</span><input id="vv" class="num" inputmode="decimal" value="${(pre && pre.valor) || p.valor}"></label><label class="f"><span>Fecha de pago</span><input type="date" id="vf" value="${(pre && pre.fecha) || today()}"></label></div>
     <button class="btn block" id="reg" ${medio ? '' : 'disabled'}>Registrar pago</button>`;
   const mount = (el) => {
     $$('[data-g]', el).forEach((b) => (b.onclick = () => { medio = b.dataset.g; openSheet(html(), mount); }));
@@ -1134,7 +1137,10 @@ function payAsk(pid, key, direct = false) {
       const mv = { id: uid(), f: $('#vf', el).value || today(), d: p.d, e: p.e, t: CART, g: medio, h: p.h || '', i: p.i || p.nombre, m: 'Pago ' + p.nombre, n: val, o: 0, p: 0, r: 0 };
       mv.q = calcGMF(mv, S.movs); mv.s = totalOf(mv); ensureTercero(mv); S.movs.push(mv);
       p.medio = medio; p.occ = p.occ || {}; p.occ[key] = { ...(p.occ[key] || {}), pagadoId: mv.id };
-      save(); afterDataChange(); closeSheet(); render(); toast(`Pago registrado con ${medio}`);
+      // el aviso del banco de este mismo pago queda registrado con este movimiento (no se pide clasificarlo)
+      const av = (pre && pre.detId && S.detectados.find((x) => x.id === pre.detId)) || avisoDePago(pid, key, val, mv.f, medio);
+      if (av) marcarDetectado(av.id, mv.id);
+      save(); afterDataChange(); closeSheet(); render(); updateBadge(); toast(av ? `Pago registrado con ${medio}. El aviso del banco quedó unido a este pago` : `Pago registrado con ${medio}`);
     };
   };
   openSheet(html(), mount);
@@ -1371,12 +1377,13 @@ function renderPresupuesto() {
       <p class="hint">Diferencia real vs proyectado: <b class="num">${money(pm.saldoReal - pm.saldoProy)}</b></p></section>
     <div class="seg" style="margin-bottom:12px">${['1ª quincena', '2ª quincena', 'Mes'].map((l, i) => `<button data-q="${i}" class="${presQ === i ? 'on' : ''}">${l}</button>`).join('')}</div>
     <section class="sec"><div class="sec-h"><h2>Gasto ${presQ === 2 ? 'del mes' : `del ${fdate(qs[presQ][0])} al ${fdate(qs[presQ][1])}`}</h2><b class="num" style="color:${totR > totP ? 'var(--out)' : 'var(--in)'}">${money(totR)} / ${money(totP)}</b></div>
-      <div class="panel">${pm.rows.map((r) => {
+      <div class="panel" id="budList">${pm.rows.map((r) => {
         const pr = val(r, 'proy'), re = val(r, 'real'), d = pr - re, pct = pr ? Math.min(100, (re / pr) * 100) : (re ? 100 : 0);
         return `<button class="bud" data-c="${esc(r.concepto)}"><b>${esc(r.concepto)}</b><span class="r num">${money(re)}</span>
           <small class="${d < 0 ? 'over' : ''}">${d < 0 ? `Te pasaste ${money(-d)}` : `Quedan ${money(d)}`} de ${money(pr)}</small><small style="text-align:right">${pr ? Math.round((re / pr) * 100) + '%' : '—'}</small>
           <div class="meter"><i style="width:${pct}%;background:${d < 0 ? 'var(--out)' : 'var(--cobalt)'}"></i></div></button>`;
       }).join('') || '<div class="empty"><b>Sin presupuesto este mes</b>Copia el del mes anterior o agrega un rubro.</div>'}</div>
+      ${pm.rows.length > 1 ? '<p class="hint">Mantén presionado un rubro para moverlo y organizar el presupuesto a tu gusto.</p>' : ''}
       <div class="actions"><button class="btn ghost" id="pcopy">Copiar mes anterior</button><button class="btn soft" id="padd">Agregar rubro</button></div></section>
     <section class="sec"><div class="sec-h"><h2>Proyectado vs real</h2></div><div class="panel pad">${pairBars({ rows: pm.rows.filter((r) => val(r, 'proy') || val(r, 'real')).map((r) => ({ name: r.concepto, p: val(r, 'proy'), r: val(r, 'real') })),
       a: { key: 'p', name: 'Proyectado', color: SERIE.util }, b: { key: 'r', name: 'Real', color: SERIE.gas } })}</div></section>
@@ -1388,7 +1395,8 @@ function renderPresupuesto() {
   bindBack();
   $('#pym').onchange = (e) => { presYm = e.target.value; renderPresupuesto(); };
   $$('[data-q]').forEach((b) => (b.onclick = () => { presQ = +b.dataset.q; renderPresupuesto(); }));
-  $$('[data-c]').forEach((b) => (b.onclick = () => rubroForm(b.dataset.c, pm)));
+  $$('[data-c]').forEach((b) => (b.onclick = () => { if (b.dataset.arrastrado) return delete b.dataset.arrastrado; rubroForm(b.dataset.c, pm); }));
+  ordenarArrastrando($("#budList"), '.bud', (orden) => { S.presupuesto.orden = orden; save(); renderPresupuesto(); toast('Orden del presupuesto guardado'); });
   $('#padd').onclick = () => rubroForm('', pm);
   $('#ping').onclick = () => ingresoForm(pm);
   $('#pcopy').onclick = () => {
@@ -1399,6 +1407,45 @@ function renderPresupuesto() {
     for (const r of pp.rows) [0, 1].forEach((q) => setPresupuesto(S.presupuesto, presYm, r.concepto, q, r.proy[q]));
     save(); renderPresupuesto(); toast('Presupuesto copiado');
   };
+}
+// Mantener presionado ~1,5 s un rubro lo vuelve flotante; se arrastra arriba o abajo y al soltar queda en ese lugar.
+function ordenarArrastrando(cont, sel, done) {
+  if (!cont) return;
+  cont.querySelectorAll(sel).forEach((it) => {
+    let timer = null, x0 = 0, y0 = 0, drag = false, ph = null, dy = 0, top0 = 0;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    it.addEventListener('contextmenu', (e) => e.preventDefault());
+    it.addEventListener('pointerdown', (e) => {
+      x0 = e.clientX; y0 = e.clientY; it.classList.add('presionando');
+      timer = setTimeout(() => {
+        timer = null; drag = true; it.classList.remove('presionando');
+        try { it.setPointerCapture(e.pointerId); } catch {}
+        if (navigator.vibrate) navigator.vibrate(30);
+        const r = it.getBoundingClientRect(), rc = cont.getBoundingClientRect();
+        ph = document.createElement('div'); ph.className = 'bud-ph'; ph.style.height = r.height + 'px';
+        it.after(ph); top0 = r.top - rc.top; dy = 0;
+        Object.assign(it.style, { position: 'absolute', left: '0', right: '0', top: top0 + 'px', zIndex: 30 });
+        cont.style.position = 'relative'; it.classList.add('flotante');
+        document.body.style.overflow = 'hidden';
+      }, 1500);
+    });
+    it.addEventListener('pointermove', (e) => {
+      if (timer && (Math.abs(e.clientX - x0) > 8 || Math.abs(e.clientY - y0) > 8)) { cancel(); it.classList.remove('presionando'); }
+      if (!drag) return;
+      e.preventDefault(); dy = e.clientY - y0; it.style.top = top0 + dy + 'px';
+      const mid = it.getBoundingClientRect().top + it.offsetHeight / 2;
+      const otros = [...cont.querySelectorAll(sel)].filter((x) => x !== it);
+      const antes = otros.find((x) => { const r = x.getBoundingClientRect(); return mid < r.top + r.height / 2; });
+      if (antes) { if (ph.nextElementSibling !== antes) antes.before(ph); } else { const ult = otros[otros.length - 1]; if (ult && ult.nextElementSibling !== ph) ult.after(ph); }
+    });
+    const fin = () => {
+      cancel(); it.classList.remove('presionando');
+      if (!drag) return; drag = false; document.body.style.overflow = '';
+      ph.replaceWith(it); it.removeAttribute('style'); it.classList.remove('flotante'); it.dataset.arrastrado = '1';
+      done([...cont.querySelectorAll(sel)].map((x) => x.dataset.c));
+    };
+    it.addEventListener('pointerup', fin); it.addEventListener('pointercancel', fin);
+  });
 }
 function rubroForm(concepto, pm) {
   const r = pm.rows.find((x) => x.concepto === concepto) || { concepto: '', proy: [0, 0] };
@@ -2103,6 +2150,8 @@ function ingest(items) {
       const par = S.detectados.find((x) => x.estado === 'pendiente' && !x.par && esParTraslado(x, d));
       if (par) { d.par = par.id; par.par = d.id; d.p.tipo = 'traslado'; par.p.tipo = 'traslado'; }
       else n++;
+      const pg = progParaAviso(d);
+      if (pg) { d.prog = pg; d.p.tipo = 'programado'; }
     }
     S.detectados.push(d);
   }
@@ -2211,6 +2260,46 @@ function bandejaSheet() {
     if ($('#ignall', el)) $('#ignall', el).onclick = () => { if (!confirm('¿Ignorar todos los pendientes?')) return; l.forEach((d) => (d.estado = 'ignorado')); save(); closeSheet(); render(); };
   });
 }
+// ---------- Aviso del banco ↔ gasto programado ----------
+// Si un pago detectado (correo, aviso compartido o factura) coincide con un gasto programado pendiente
+// por valor (o por nombre y valor parecido) y fecha cercana, se registran como un solo pago.
+const palabras = (x) => new Set(String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
+function progParaAviso(d) {
+  const p = d.p || {};
+  if (p.dir !== 'out' || !p.monto) return null;
+  const f = p.fecha || today();
+  const nom = palabras([p.comercio, d.title, p.texto].join(' '));
+  let best = null, bestScore = 0;
+  for (const pr of S.programados || []) {
+    if (!pr.activo) continue;
+    for (const o of occurrences(pr, addDays(f, 20))) {
+      if (o.st.pagadoId || o.st.omitida) continue;
+      const dias = Math.abs((new Date(o.pago) - new Date(f)) / 864e5);
+      if (dias > 20) continue;
+      const v = +pr.valor || 0, dv = Math.abs(p.monto - v);
+      const montoOk = dv <= Math.max(1000, v * 0.02), montoCerca = v && dv <= v * 0.15;
+      const tn = (S.terceros.find((t) => t.id === pr.h) || {}).n;
+      const comun = [...palabras([pr.nombre, pr.i, pr.e, tn].join(' '))].some((w) => nom.has(w));
+      if (!(montoOk || (comun && montoCerca))) continue;
+      const score = (montoOk ? 3 : 0) + (comun ? 2 : 0) - dias / 20;
+      if (score > bestScore) { bestScore = score; best = { pid: pr.id, key: o.key }; }
+    }
+  }
+  return best;
+}
+const progDe = (d) => {
+  if (!d || !d.prog) return null;
+  const pr = (S.programados || []).find((x) => x.id === d.prog.pid);
+  const o = pr && occurrences(pr, addDays(today(), 400)).find((x) => x.key === d.prog.key);
+  return pr && o && !o.st.pagadoId && !o.st.omitida ? { p: pr, o } : null;
+};
+// Aviso pendiente que corresponde a un pago programado que se acaba de registrar
+function avisoDePago(pid, key, valor, fecha, medio) {
+  return (S.detectados || []).find((d) => d.estado === 'pendiente' && d.p && d.p.dir === 'out' && (
+    (d.prog && d.prog.pid === pid && d.prog.key === key) ||
+    (Math.abs(d.p.monto - valor) <= Math.max(1000, valor * 0.02) && Math.abs((new Date(d.p.fecha || today()) - new Date(fecha)) / 864e5) <= 4 && (!d.p.cuenta || !medio || d.p.cuenta === medio))));
+}
+
 const TIPOS_CLAS = [['gasto', 'Gasto', 'Compra o pago de un servicio'], ['activo', 'Activo', 'Compra de un bien: celular, moto…'], ['pagotc', 'Pago de pasivo', 'Pago a tarjeta o deuda'], ['traslado', 'Traslado', 'Entre tus cuentas o retiro'], ['ingreso', 'Ingreso', 'Te pagaron o te transfirieron'], ['avance', 'Avance', 'Avance de tarjeta de crédito'], ['cartera', 'Pago o cobro de cartera', 'Abono a una cuenta por pagar o por cobrar']];
 function clasificar(id) {
   const d = (S.detectados || []).find((x) => x.id === id); if (!d) return pendientes().length ? bandejaSheet() : null;
@@ -2220,7 +2309,8 @@ function clasificar(id) {
     <div class="panel pad" style="background:var(--fog);margin-bottom:14px;font-size:.88rem;color:var(--ink-2)">${esc(p.texto)}</div>
     ${parDe(d) ? `<div class="verdict good" style="margin:0 0 12px">Parece un traslado entre tus cuentas: sale de ${esc(p.dir === 'out' ? p.cuenta : parDe(d).p.cuenta) || '—'} y llega a ${esc(p.dir === 'out' ? parDe(d).p.cuenta : p.cuenta) || '—'}.</div>` : ''}${p.factura && p.factura.revisar ? '<div class="verdict bad" style="margin:0 0 12px">Revisa el valor: no pude confirmar que el total cuadre con el subtotal, los impuestos o el pago.</div>' : ''}${p.factura ? `<div class="panel pad" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b style="font-size:.9rem">Productos</b>${NATIVE || !(p.factura.items || []).length ? `<button class="link" id="clprod">${(p.factura.items || []).length ? 'Volver a leer' : 'Leer productos con una foto'}</button>` : ''}</div><p class="hint" style="margin:6px 0 0">${(p.factura.items || []).length ? esc(p.factura.items.join(', ')) : 'El código QR no trae los productos. Toma una foto de la factura para agregarlos al detalle, o escríbelos al registrar.'}</p>${d.leido ? '<button class="link" id="clleido" style="margin-top:8px">Ver texto leído</button>' : ''}</div>` : ''}<div class="kv" style="margin-bottom:14px"><span>Cuenta o tarjeta</span><b>${esc(p.cuenta || (p.last4 ? 'termina en ' + p.last4 + ' (sin vincular)' : 'no identificada'))}</b>${p.comercio ? `<span>Comercio o persona</span><b>${esc(p.comercio)}</b>` : ''}</div>
     <div class="sec-h"><h2>¿Qué fue?</h2></div>
-    <div class="panel" style="padding:0 12px">${TIPOS_CLAS.map(([k, l, s]) => `<button class="row" data-cl="${k}"><div class="t"><b>${l}${k === p.tipo ? ' <i class="pill green" style="font-style:normal;margin-left:6px">sugerido</i>' : ''}</b><span>${s}</span></div><span class="link">›</span></button>`).join('')}</div>
+    ${progDe(d) ? `<div class="panel" style="padding:0 12px;margin-bottom:10px;border:1.5px solid var(--cobalt)"><button class="row" data-cl="prog"><div class="t"><b>Pago de ${esc(progDe(d).p.nombre)} <i class="pill green" style="font-style:normal;margin-left:6px">programado</i></b><span>${money(progDe(d).p.valor)} · vence ${fdate(progDe(d).o.pago, true)}. Lo registra como pagado y no se repite.</span></div><span class="link">›</span></button></div>` : ''}
+    <div class="panel" style="padding:0 12px">${TIPOS_CLAS.map(([k, l, s]) => `<button class="row" data-cl="${k}"><div class="t"><b>${l}${k === p.tipo && !progDe(d) ? ' <i class="pill green" style="font-style:normal;margin-left:6px">sugerido</i>' : ''}</b><span>${s}</span></div><span class="link">›</span></button>`).join('')}</div>
     <div class="actions"><button class="btn ghost" id="clign">Ignorar</button><button class="btn ghost" id="clx">Después</button></div>`, (el) => {
     $('#clx', el).onclick = closeSheet;
     if ($('#clprod', el)) $('#clprod', el).onclick = () => productosConFoto(d);
@@ -2228,6 +2318,7 @@ function clasificar(id) {
     $('#clign', el).onclick = () => { d.estado = 'ignorado'; const pr = parDe(d); if (pr && pr.estado === 'pendiente') pr.estado = 'ignorado'; save(); closeSheet(); render(); toast('Movimiento ignorado'); };
     $$('[data-cl]', el).forEach((b) => (b.onclick = () => {
       const k = b.dataset.cl, desc = [p.comercio, `(aviso ${d.app})`].filter(Boolean).join(' ');
+      if (k === 'prog') { const x = progDe(d); return payAsk(x.p.id, x.o.key, true, { medio: p.cuenta, valor: Math.round(p.monto * 100) / 100, fecha: p.fecha, detId: d.id }); }
       let base = { n: Math.round(p.monto * 100) / 100, f: p.fecha, m: desc, _det: d.id };
       if (p.factura) {
         // Factura: subtotal, IVA (5 % o 19 % según la proporción) e impoconsumo por separado
@@ -2613,4 +2704,4 @@ if (NATIVE) {
     CapApp.minimizeApp();
   });
 }
-window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet } };
+window.__jym = { get S() { return S; }, initData, render, go, _t: { agregarAviso, ingest, syncCorreo, paqueteSheet, clasificar, payAsk, renderPresupuesto, finW: () => { W = null; } } };

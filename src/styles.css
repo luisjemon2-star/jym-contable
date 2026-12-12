@@ -385,3 +385,9 @@ details.more summary { color: var(--cobalt); font-weight: 600; font-size: .9rem;
 .hero-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; display: block; }
 .hero .split .hero-link { display: flex; flex-direction: column; }
 .leido { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; background: var(--fog); color: var(--ink); border-radius: 10px; padding: 10px 12px; max-height: 45vh; overflow: auto; margin: 0 0 12px; }
+
+/* presupuesto: mantener presionado y arrastrar */
+.bud{touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.bud.presionando{transition:transform 1.5s ease-in,background 1.5s;transform:scale(.97);background:var(--fog)}
+.bud.flotante{transform:scale(1.03);background:var(--paper);padding:11px 14px;margin:0 -14px;box-shadow:0 12px 28px rgba(0,0,0,.22);border-radius:14px;touch-action:none;cursor:grabbing}
+.bud-ph{border:2px dashed var(--cobalt);border-radius:12px;margin:4px 0;opacity:.6}
