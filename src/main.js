@@ -24,6 +24,7 @@ import { registerPlugin, CapacitorHttp } from '@capacitor/core';
 import SCRIPT_CORREO from './jym-correo.gs?raw';
 const Jym = registerPlugin('Jym');
 
+const WEB_BUILD = typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : '';
 const VERSION = __APP_VERSION__;
 const REPO = __APP_REPO__;
 const NATIVE = Capacitor.isNativePlatform();
@@ -364,7 +365,7 @@ function renderOnb() {
       <ul class="onb-points"><li>Registra un gasto en segundos</li><li>${NATIVE ? 'Los correos de tu banco se anotan solos' : 'Presupuesto y gráficas siempre al día'}</li><li>Tus datos no salen de tu celular</li></ul>
       <button class="btn block big" id="obGo">Empezar</button>
       <button class="btn ghost block onb-link" id="obImp">Ya tengo un respaldo</button>
-      <p class="onb-ver">Versión ${VERSION}</p></div>`;
+      <p class="onb-ver">Versión ${VERSION}${!NATIVE && WEB_BUILD ? ` · web ${WEB_BUILD}` : ''}</p></div>`;
     $('#obGo').onclick = () => { w.paso = 1; renderOnb(); };
     $('#obImp').onclick = () => pickFile((seed) => { initData(seed); W = null; applyTheme(); afterDataChange(); toast('Respaldo cargado'); go('inicio'); });
     return;
@@ -544,16 +545,19 @@ function mergeComplemento(c) {
   toast(`Presupuesto y terceros importados${nt ? ` · ${nt} terceros nuevos` : ''}`);
 }
 function pickFile(cb) {
-  // Sin filtro de tipo: en iPhone un respaldo recibido por WhatsApp o correo puede llegar sin reconocerse como .json
-  // y quedaría en gris. Se acepta cualquier archivo y se revisa su contenido.
-  const inp = document.createElement('input'); inp.type = 'file';
-  inp.style.display = 'none'; document.body.appendChild(inp);
-  inp.onchange = async () => {
+  // En iPhone el selector debe estar dentro de la página y con referencia viva; si no, Safari lo descarta
+  // y nunca entrega el archivo elegido. Se escucha 'change' e 'input' (según la versión de iOS dispara uno u otro).
+  const viejo = document.getElementById('jymPick'); if (viejo) viejo.remove();
+  const inp = document.createElement('input'); inp.type = 'file'; inp.id = 'jymPick';
+  inp.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+  document.body.appendChild(inp); window.__jymPick = inp;
+  let hecho = false;
+  const leer = async () => {
+    const f = inp.files && inp.files[0]; if (!f || hecho) return; hecho = true;
+    toast('Leyendo el respaldo…');
     try {
-      const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
-      toast('Leyendo el respaldo…');
-      const txt = (await f.text()).replace(/^\uFEFF/, '').trim();
-      const data = JSON.parse(txt);
+      const txt = await (f.text ? f.text() : new Response(f).text());
+      const data = JSON.parse(txt.replace(/^\uFEFF/, '').trim());
       if (data.tipo === 'complemento') return mergeComplemento(data);
       if (data.tipo === 'paquete' || data.tipo === 'paquete2') {
         if (!S) return toast('Primero carga tus datos');
@@ -561,9 +565,10 @@ function pickFile(cb) {
         return paqueteSheet(data);
       }
       if (!Array.isArray(data.movs)) throw 0; cb(data);
-    }
-    catch { toast('El archivo no es un respaldo de JyM Contable'); }
+    } catch { toast('El archivo no es un respaldo de JyM Contable'); }
+    finally { inp.remove(); if (window.__jymPick === inp) window.__jymPick = null; }
   };
+  inp.addEventListener('change', leer); inp.addEventListener('input', leer);
   inp.click();
 }
 
@@ -1242,7 +1247,7 @@ function renderMas() {
     ['cxp', 'Cuentas por pagar', 'Facturas causadas sin pagar'],
     ['ant', 'Anticipos', 'Recibidos de clientes y entregados a proveedores'],
     ['terceros', 'Maestro de terceros', `${S.terceros.length} clientes, proveedores y otros`],
-    ['ajustes', 'Ajustes y versión', `Versión ${VERSION} · modo noche · respaldo`],
+    ['ajustes', 'Ajustes y versión', `Versión ${VERSION}${!NATIVE && WEB_BUILD ? ` · web ${WEB_BUILD}` : ''} · modo noche · respaldo`],
   ];
   $('#app').innerHTML = `<div class="top"><div><h1>Informes</h1><p>Mismo cálculo de tu Excel</p></div>${rangeChip()}</div>
     <div class="panel menu">${items.map(([k, t, sub]) => `<button class="row" data-inf="${k}"><div class="ic"><svg viewBox="0 0 24 24">${ICO[k]}</svg></div><div class="t"><b>${t}</b><span>${sub}</span></div></button>`).join('')}</div>`;
