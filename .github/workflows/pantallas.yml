@@ -1,0 +1,72 @@
+name: Pantallas Streaming (APK)
+on:
+  push:
+    branches: [pantallas-streaming]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: pantallas, cancel-in-progress: true }
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Comprobar la conexión con la tienda
+        run: |
+          U=$(grep -o "https://script.google.com/macros/s/[A-Za-z0-9_-]*/exec" pantallas-streaming/web/app.js | head -1)
+          pedir() { curl -sL --max-time 90 -H 'Content-Type: text/plain' -d "$1" "$U"; }
+          pedir '{"fn":"pagina"}' > p.json; python3 -c "import json;d=json.load(open('p.json'));assert d['ok'] and 'google.script.run' in d['html'];print('Página v'+d['version'],len(d['html']),'caracteres')"
+          echo "Sesión falsa:"; pedir '{"fn":"panel","args":["x"]}' | tee a.json; grep -q '"sesion":false' a.json
+          echo; echo "Función interna:"; pedir '{"fn":"instalarRevisionPagos"}' | tee b.json; grep -q 'no disponible' b.json
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: Llave de firma
+        env: { KS: '${{ secrets.JYM_KEYSTORE_B64 }}', PW: '${{ secrets.JYM_KEYSTORE_PASSWORD }}' }
+        run: |
+          PW=$(printf '%s' "$PW" | LC_ALL=C tr -cd 'A-Za-z0-9_-'); echo "::add-mask::$PW"
+          printf '%s' "$KS" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/k.jks"
+          echo "APP_PW=$PW" >> "$GITHUB_ENV"; echo "APP_KEYSTORE=$RUNNER_TEMP/k.jks" >> "$GITHUB_ENV"
+      - name: Compilar
+        working-directory: pantallas-streaming/android
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew :app:lintVitalRelease :app:assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Pantallas-Streaming.apk"
+          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --verbose "$GITHUB_WORKSPACE/Pantallas-Streaming.apk" | head -4
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: Pantallas-Streaming.apk, if-no-files-found: error }
+  probar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash pantallas-streaming/android/probar.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capturas, path: capturas }
+  publicar:
+    needs: probar
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Publicar APK
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" pantallas-streaming/android/app/build.gradle); T="pantallas-v$V"
+          cp Pantallas-Streaming.apk "Pantallas-Streaming-$V.apk"
+          # Versión preliminar a propósito: JyM Contable busca su actualización en "latest" y no debe ver esta.
+          gh release view "$T" >/dev/null 2>&1 && gh release upload "$T" "Pantallas-Streaming-$V.apk" --clobber || \
+          gh release create "$T" "Pantallas-Streaming-$V.apk" --target "$GITHUB_SHA" --prerelease --latest=false --title "Pantallas Streaming $V (Android)" --notes "App de Android de la tienda Pantallas Streaming."
