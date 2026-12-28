@@ -62,6 +62,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { name: apk }
+      - uses: actions/download-artifact@v4
+        with: { name: capturas, path: capturas }
       - name: Publicar APK
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
@@ -70,3 +72,4 @@ jobs:
           # Versión preliminar a propósito: JyM Contable busca su actualización en "latest" y no debe ver esta.
           gh release view "$T" >/dev/null 2>&1 && gh release upload "$T" "Pantallas-Streaming-$V.apk" --clobber || \
           gh release create "$T" "Pantallas-Streaming-$V.apk" --target "$GITHUB_SHA" --prerelease --latest=false --title "Pantallas Streaming $V (Android)" --notes "App de Android de la tienda Pantallas Streaming."
+          (cd capturas && gh release upload "$T" 1-inicio.png 2-recuperar.png 3-icono.png --clobber)
