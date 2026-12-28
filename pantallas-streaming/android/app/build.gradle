@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'co.jym.pantallas'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'co.jym.pantallas'
+        minSdk 24
+        targetSdk 36
+        // Sube los dos en cada APK nuevo: Android no instala un versionCode menor.
+        versionCode 1
+        versionName '1.0.0'
+    }
+    // La app usa los mismos archivos que la versión web (carpeta ../../web).
+    sourceSets { main { assets.srcDirs = ['../../web'] } }
+    signingConfigs {
+        release {
+            def ks = System.getenv('APP_KEYSTORE')
+            if (ks) { storeFile file(ks); storePassword System.getenv('APP_PW'); keyAlias 'jym'; keyPassword System.getenv('APP_PW') }
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
