@@ -3,7 +3,7 @@ import json, sys, os
 from playwright.sync_api import sync_playwright
 from parche import aplicar
 base = json.load(open('p.json'))['html']
-paginas = {'antes': base, 'despues': aplicar(base)} if "VERSION_PAGINA = '2.6'" in base else {'despues': base}
+paginas = {'antes': base, 'despues': aplicar(base)} if "VERSION_PAGINA = '2.7'" in base else {'despues': base}
 os.makedirs('capturas', exist_ok=True)
 largo = 'cuenta.compartida.familia2026@correoejemplo.com'
 perf = lambda i, e: dict(id='N%03d' % i, plataforma='Netflix' if i % 2 else 'Disney+', correo=largo, perfil='Cliente de Prueba %d' % i, perfilCuenta='Perfil %d' % (i % 5 + 1), pin='1234', estado=e, cliente='' if e == 'Libre' else 'Cliente de Prueba', telefono='' if e == 'Libre' else '3000000000', vence='05/01/2027', dias=8, precio=15000, compra='2026-12-05', renovacion='')
@@ -14,7 +14,7 @@ def fila(c, v):
 res = [dict(plataforma='Netflix', libres=12, activos=30, porVencer=4, vencidos=3), dict(plataforma='Disney+', libres=8, activos=14, porVencer=2, vencidos=1)]
 clis = [dict(nombre='Cliente de Prueba %d' % i, usuario='clienteprueba%d' % i, whatsapp='573000000000', correo=largo, saldo=25000, tipo='Cliente', verificado=i % 2) for i in range(6)]
 ped = [dict(numero='PS-10%02d' % i, fecha='28/12/2026 10:15', cliente='Cliente de Prueba', usuario='clienteprueba', whatsapp='573000000000', plataforma='Netflix', correo=largo, perfil='Perfil 3', idPerfil='N003', vence='27/01/2027', activo=True, estado='Activo', valor=15000, tipo='COMPRA', original='', historial='') for i in range(5)]
-comunes = dict(ok=True, version='2.7', nombre='Usuario de Prueba', tienda='https://ejemplo.com/tienda', whatsapp='573000000000')
+comunes = dict(ok=True, version='2.8', nombre='Usuario de Prueba', tienda='https://ejemplo.com/tienda', whatsapp='573000000000')
 R = {
  'cliente': {'panel': dict(comunes, admin=False, tipo='Distribuidor', saldo=1250000, recargaMin=5000, soporteMaxMb=5, pago='Datos de pago de ejemplo', recargaAuto=None, llaves=[dict(banco='Bancolombia', llave='@ejemplo', titular='Titular de Ejemplo')],
     ofertas=[dict(plataforma=p, disponibles=d, precio=15000) for p, d in [('Netflix', 8), ('Disney+', 2), ('Netflix Privado', 4)]],
@@ -25,12 +25,43 @@ R = {
  'admin': {'panel': dict(comunes, admin=True, tipo='', saldo=0),
   'adminPanel': dict(ok=True, resumen=res, enCurso=[dict(nombre='Cliente de Prueba', usuario='clienteprueba', fecha='28/12/2026 10:15', detalle='Titular: Cliente de Prueba', valor=50013)], clientes=clis, pagos=[dict(id='g1', banco='Bancolombia', estado='Nombre distinto', valor=20007, pagador='Persona de Ejemplo', fecha='28/12/2026', solicitud='R-2', usuario='clienteprueba1')], pendientes=[dict(id='R-3', nombre='Cliente de Prueba', usuario='clienteprueba', valor=30000, fecha='28/12/2026', nota='', soporte='https://ejemplo.com/x')]),
   'adminPedidos': dict(ok=True, pedidos=ped, libres=[]),
-  'adminInventario': dict(ok=True, resumen=res, tienda='', clientes=clis, perfiles=[perf(i, e) for i, e in enumerate(['Libre', 'Activo', 'Vence pronto', 'Vencido', 'Activo', 'Libre'])], cuentas=[dict(id='C0%d' % i, plataforma='Netflix', correo=largo, clave='ejemplo123', tipo='Compartida', estado='Activa', costo=45000, enUso=3, perfiles=5, max=5, madre='', nota='') for i in range(3)]),
+  'adminInventario': dict(ok=True, resumen=res, tienda='', clientes=clis, perfiles=[perf(i, e) for i, e in enumerate(['Libre', 'Activo', 'Vence pronto', 'Vencido', 'Activo', 'Libre'] * 10)], cuentas=[dict(id='C0%d' % i, plataforma='Netflix', correo=largo, clave='ejemplo123', tipo='Compartida', estado='Activa', costo=45000, enUso=3, perfiles=5, max=5, madre='', nota='') for i in range(12)]),
   'adminClientes': dict(ok=True, tipos=['Cliente', 'Distribuidor', 'Mayorista'], precios=[dict(plataforma=p, Cliente=15000, Distribuidor=13000, Mayorista=12000) for p in ['Netflix', 'Disney+']], clientes=clis),
   'adminPyg': dict(ok=True, titulo='PYG 2026', meses=MES, categorias=[dict(id='PUBLICIDAD', nombre='Publicidad')], gastos=[dict(concepto='Publicidad', fecha='01/12/2026', detalle='Anuncios', valor=50000)], filas=[dict(seccion=True, concepto='INGRESOS'), fila('Ventas de pantallas', 2450000), dict(seccion=True, concepto='COSTOS'), fila('Costo de cuentas', 900000), fila('Total gastos financieros', 20000), fila('Total otros gastos', 80000), fila('UTILIDAD NETA', 1450000)]),
   'adminProveedor': dict(ok=True, configurado=True, activador=True, url='https://ejemplo.com', saldo=125000, sync='28/12/2026 10:00', propio='Mi tienda', nombre='Más plataformas', catalogo=[dict(id=i, titulo=t, cat='Cuenta completa', stock=i * 3, costo=9000, precio=14000 if i else 0, mostrar=bool(i)) for i, t in enumerate(['HBO Max Platino pantalla', 'Prime Video', 'Spotify Premium 3 meses', 'Crunchyroll'])], compras=[dict(numero='PV-1', fecha='28/12/2026', cliente='Cliente de Prueba', usuario='clienteprueba', producto='Prime Video', costo=9000, precio=14000, estado='Entregado')]),
-  'adminSistema': dict(ok=True, version='2.7', clientes=120, verificados=110, perfiles=74, correosRestantes=88, celdas=123456, buzon=True, activadorPagos=True)}}
+  'adminSistema': dict(ok=True, version='2.8', clientes=120, verificados=110, perfiles=74, correosRestantes=88, celdas=123456, buzon=True, activadorPagos=True)}}
 FALSO = "sessionStorage.setItem('tk','x');var RR=%s;function _c(b){return new Proxy({},{get:function(_,n){if(n=='withSuccessHandler')return _c;if(n=='withFailureHandler')return function(){return _c(b)};return function(){var r=RR[n]?JSON.parse(JSON.stringify(RR[n])):{ok:false,error:'x '+n};setTimeout(function(){b&&b(r)},20)}}})}window.google={script:{run:_c()}};"
+def recorrido(g, cual, eq):
+    """Usa la barra como una persona: baja, cambia de sección y mira si los controles están en pantalla."""
+    n = 0
+    def ok(t, c):
+        nonlocal n
+        print('OK   ' if c else 'FALLA', cual, eq, 'recorrido:', t); n += (cual == 'despues' and not c)
+    ver = lambda sel: g.evaluate("s=>{var e=[...document.querySelectorAll(s)].find(x=>x.getBoundingClientRect().height);if(!e)return false;var r=e.getBoundingClientRect(),b=document.querySelector('.barra-inf').getBoundingClientRect().top;if(r.top<0||r.bottom>b+1)return false;var q=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return e.contains(q)||e===q}", sel)
+    def tocar(t):
+        g.evaluate("scrollTo(0,99999)"); g.wait_for_timeout(150)
+        g.locator('.barra-inf button', has_text=t).tap(); g.wait_for_timeout(500)
+    try:
+        g.evaluate("S.menu=false;S.edit='';pintar()")
+        for ida in ('Inventario', 'Cuentas', 'Inventario'):
+            tocar(ida); y = g.evaluate('scrollY'); ok(ida + ' abre arriba (scroll %d)' % y, y < 5)
+            if ida == 'Inventario': ok('se ve el buscador al entrar', ver('#fq')); ok('se ven los filtros', ver('select[aria-label=Estado]'))
+            else: ok('se ve Agregar cuenta al entrar', ver('button.pri'))
+        ok('se ve recordatorios por WhatsApp al entrar', ver('button[onclick^=marcarTodos]') or eq in ('iphone-horizontal', 'android-pequeno'))
+        g.evaluate("scrollTo(0,4000)"); g.wait_for_timeout(200); ok('el buscador sigue al bajar', ver('#fq'))
+        if cual == 'antes': return n
+        g.fill('#fq', 'Prueba 27'); g.wait_for_timeout(600); ok('buscar encuentra 1 perfil', g.locator('.tj tbody tr').count() == 1 and g.evaluate("document.activeElement.id") == 'fq')
+        g.fill('#fq', ''); g.wait_for_timeout(500); g.select_option('select[aria-label=Estado]', 'Vencido'); g.wait_for_timeout(200); ok('filtra vencidos', g.locator('.tj tbody tr').count() == 10)
+        g.evaluate("window._u=[];window.open=function(u){_u.push(u)}")
+        g.locator('button', has_text='Avisar').first.tap(); u = g.evaluate('_u[0]'); ok('Avisar abre WhatsApp con el mensaje', bool(u) and u.startswith('https://wa.me/573000000000?text=') and 'VENCI' in u.upper())
+        g.locator('.tj input[type=checkbox]').nth(1).tap(); g.wait_for_timeout(300); ok('boton flotante Enviar', ver('button.flota')); g.screenshot(path='capturas/uso-%s-1.png' % eq)
+        g.locator('button.flota').tap(); g.wait_for_timeout(300); ok('abre los mensajes', g.locator('#modal textarea').count() == 1); g.evaluate("cerrarModal();S.sel={};S.fi.estado='';pintar()")
+        tocar('Cuentas'); g.screenshot(path='capturas/uso-%s-2.png' % eq); g.fill('#fq', 'nohay'); g.wait_for_timeout(500); ok('Cuentas: busqueda vacia avisa', g.get_by_text('No hay cuentas').count() == 1); g.fill('#fq', 'C07'); g.wait_for_timeout(500); ok('Cuentas: encuentra una', g.locator('.grid>.prod').count() == 1); g.fill('#fq', ''); g.wait_for_timeout(500)
+        g.evaluate("scrollTo(0,2000)"); g.locator('button.flota').tap(); g.wait_for_timeout(300); ok('Agregar cuenta abre el formulario', ver('#cp')); g.screenshot(path='capturas/uso-%s-3.png' % eq)
+        ok('Crear y Cancelar presentes', g.get_by_text('Crear cuenta y perfiles').count() == 1); g.evaluate("S.edit='';pintar()")
+        g.locator('.barra-inf button', has_text='Más').tap(); g.wait_for_timeout(200); g.locator('.mitem', has_text='Instalar app').tap(); g.wait_for_timeout(300); ok('menu Instalar app', g.locator('a.baja').count() == 1 and g.locator('a.baja').get_attribute('href').endswith('.apk')); g.screenshot(path='capturas/uso-%s-4.png' % eq, full_page=True)
+    except Exception as e: ok('error ' + str(e)[:300], False)
+    return n
 fallas = 0
 with sync_playwright() as p:
     casos = [('android', p.chromium, p.devices['Pixel 7']), ('android-pequeno', p.chromium, dict(p.devices['Pixel 7'], viewport=dict(width=360, height=640))), ('iphone', p.webkit, p.devices['iPhone 14']), ('iphone-horizontal', p.webkit, p.devices['iPhone 14 Pro Max landscape']), ('pc', p.chromium, dict(viewport=dict(width=1366, height=768)))]
@@ -53,6 +84,7 @@ with sync_playwright() as p:
                     print('OK   ' if bien else 'FALLA', cual, eq, rol, s, '' if bien else m, errs)
                     if cual == 'despues' and not bien: fallas += 1
                     if eq in ('android', 'iphone', 'pc'): g.screenshot(path='capturas/%s-%s-%s-%s.png' % (cual, eq, rol, s), full_page=(cual == 'despues'))
+                if rol == 'admin' and movil: fallas += recorrido(g, cual, eq)
                 if cual == 'despues' and movil:
                     g.evaluate("S.menu=true;pintar()"); g.wait_for_timeout(400); g.screenshot(path='capturas/mas-%s-%s.png' % (eq, rol))
                     g.locator('.barra-inf button').first.click(timeout=3000); g.wait_for_timeout(300)
