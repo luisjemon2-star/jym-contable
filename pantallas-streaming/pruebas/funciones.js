@@ -33,7 +33,10 @@ function etiquetar(html) {
       Array.prototype.forEach.call(f.cells, function (c, i) {
         if (c.colSpan > 1 || !nom[i]) c.classList.add('todo');
         else if (!c.innerHTML.trim()) c.classList.add('nada');
-        else c.setAttribute('data-l', nom[i]);
+        else {
+          c.setAttribute('data-l', nom[i]);
+          if (/\S{21,}/.test(c.innerText || c.textContent)) c.classList.add('todo');
+        }
       });
     });
   });

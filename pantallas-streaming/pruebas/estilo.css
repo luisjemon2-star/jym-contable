@@ -1,5 +1,7 @@
 /* Celular (Android y iPhone): nada se sale del ancho, así la barra inferior siempre queda a la vista */
 .mesp{display:none}
+.shell{grid-template-columns:260px minmax(0,1fr)}
+.prodc .circ>span.stock{width:auto;height:auto;font:700 .7rem Inter,sans-serif;border-radius:99px;white-space:nowrap;padding:3px 9px}
 @media (max-width:900px),(max-height:500px) and (pointer:coarse){
   html,body{overflow-x:clip;overscroll-behavior-y:none}
   .shell{grid-template-columns:minmax(0,1fr);min-height:100dvh}
@@ -27,6 +29,10 @@
   input[type=date]{min-height:48px;min-width:0;-webkit-appearance:none;appearance:none}
   .chipcat{width:92px;min-height:100px;font-size:.72rem;padding:10px 6px}
   .chipcat .ic{width:42px;height:42px}
+  .card p,.card li{overflow-wrap:anywhere}
+  .cols{gap:3px}
+  .cols .m{min-width:0}
+  .cols .m small{width:100%;overflow:hidden;text-align:center;font-size:.68rem;text-overflow:clip}
   .codigo{font-size:1.9rem;letter-spacing:.16em}
   /* Catálogo: dos productos por fila */
   .grid:has(>.prodc){grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -34,6 +40,7 @@
   .prodc{padding:16px 10px;gap:10px;overflow-wrap:anywhere}
   .prodc .circ{width:84px;height:84px;padding:4px}
   .prodc .circ>span:first-child{font-size:1.9rem}
+  .prodc .circ>span.stock{font-size:.68rem}
   .prodc>button{margin-top:auto;padding:10px 8px;font-size:.88rem}
   .prodc .precio{font-size:1.35rem}
   /* Tablas: cada fila es una tarjeta con el nombre de cada dato */
@@ -54,11 +61,11 @@
   .pg td.n{white-space:nowrap}
   .pg td.lbl{max-width:none}
   /* Menú "Más": hoja que sube desde abajo, con la barra siempre encima */
-  .barra-inf{z-index:32}
+  .barra-inf{z-index:32;background:#090d1e}
+  .barra-inf span{line-height:1.35}
   .shell.abierto .velo{z-index:29}
   .side{left:0;right:0;top:auto;bottom:0;width:auto;height:auto;max-height:82dvh;transform:none;transition:none;visibility:hidden;background:#0b1128;border-right:0;border-top:1px solid var(--line);border-radius:22px 22px 0 0;padding:16px 14px calc(84px + env(safe-area-inset-bottom,0px));gap:12px}
-  .shell.abierto .side{visibility:visible;animation:sube .2s ease-out}
-  @keyframes sube{from{transform:translateY(40px);opacity:0}}
+  .shell.abierto .side{visibility:visible}
   .side .logo,.side h6{display:none}
   .side nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px!important}
   .side nav .mitem{flex-direction:column;justify-content:flex-start;gap:8px;padding:12px 4px;font-size:.8rem;line-height:1.2;text-align:center;background:var(--panel2)}
@@ -68,8 +75,7 @@
   /* Detalles propios de cada sistema */
   .so-android .barra-inf button.on{color:var(--ink)}
   .so-android .barra-inf button.on svg{background:rgba(34,211,238,.2);color:var(--c1)}
-  .so-ios .barra-inf{background:rgba(9,13,30,.86);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+  .so-ios .barra-inf{background:rgba(9,13,30,.94);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
   .so-ios .barra-inf button{font-size:.7rem}
   .so-ios select{-webkit-appearance:none;appearance:none;min-height:48px}
 }
-@media (max-width:900px) and (prefers-reduced-motion:reduce){.shell.abierto .side{animation:none}}

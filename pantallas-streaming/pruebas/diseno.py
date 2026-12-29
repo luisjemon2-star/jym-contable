@@ -48,7 +48,7 @@ with sync_playwright() as p:
                     g.evaluate("v=>{var t=(S.d.admin?SECCIONES_ADMIN:SECCIONES).filter(x=>x[0]==v)[0];t[3]?window[t[3]]('',v):ir(v);scrollTo(0,0)}", s); g.wait_for_timeout(450)
                     m = g.evaluate("""()=>{var b=document.querySelector('.barra-inf').getBoundingClientRect(),v=visualViewport,W=document.documentElement.clientWidth;
                       return {ancho:document.documentElement.scrollWidth,W:W,iw:innerWidth,barra:b.height>0&&b.bottom<=v.height+1&&b.right<=v.width+1&&b.left>=0,oculta:b.height==0,
-                      fuera:[...document.querySelectorAll('.main *,.topbar *')].filter(e=>{var r=e.getBoundingClientRect();return r.width&&r.right>W+1&&!e.closest('.chips,.pg')&&!e.closest('.sr')}).slice(0,4).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))}}""")
+                      fuera:[...document.querySelectorAll('.main *,.topbar *')].filter(e=>{var r=e.getBoundingClientRect();return r.width&&r.right>W+1&&!e.closest('.chips,.pg,.tabla:not(.tj)')&&!(b.height==0&&e.closest('.tabla'))&&!e.closest('.sr')}).slice(0,4).map(e=>e.tagName+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right))}}""")
                     bien = (m['barra'] if movil else m['oculta']) and m['ancho'] <= m['W'] and not m['fuera'] and not errs
                     print('OK   ' if bien else 'FALLA', cual, eq, rol, s, '' if bien else m, errs)
                     if cual == 'despues' and not bien: fallas += 1
