@@ -3,7 +3,7 @@ import json, sys, os
 from playwright.sync_api import sync_playwright
 from parche import aplicar
 base = json.load(open('p.json'))['html']
-paginas = {'antes': base, 'despues': aplicar(base)} if "VERSION_PAGINA = '2.7'" in base else {'despues': base}
+paginas = {'antes': base, 'despues': aplicar(base)} if "VERSION_PAGINA = '2.8'" in base else {'despues': base}
 os.makedirs('capturas', exist_ok=True)
 largo = 'cuenta.compartida.familia2026@correoejemplo.com'
 perf = lambda i, e: dict(id='N%03d' % i, plataforma='Netflix' if i % 2 else 'Disney+', correo=largo, perfil='Cliente de Prueba %d' % i, perfilCuenta='Perfil %d' % (i % 5 + 1), pin='1234', estado=e, cliente='' if e == 'Libre' else 'Cliente de Prueba', telefono='' if e == 'Libre' else '3000000000', vence='05/01/2027', dias=8, precio=15000, compra='2026-12-05', renovacion='')
@@ -14,7 +14,7 @@ def fila(c, v):
 res = [dict(plataforma='Netflix', libres=12, activos=30, porVencer=4, vencidos=3), dict(plataforma='Disney+', libres=8, activos=14, porVencer=2, vencidos=1)]
 clis = [dict(nombre='Cliente de Prueba %d' % i, usuario='clienteprueba%d' % i, whatsapp='573000000000', correo=largo, saldo=25000, tipo='Cliente', verificado=i % 2) for i in range(6)]
 ped = [dict(numero='PS-10%02d' % i, fecha='28/12/2026 10:15', cliente='Cliente de Prueba', usuario='clienteprueba', whatsapp='573000000000', plataforma='Netflix', correo=largo, perfil='Perfil 3', idPerfil='N003', vence='27/01/2027', activo=True, estado='Activo', valor=15000, tipo='COMPRA', original='', historial='') for i in range(5)]
-comunes = dict(ok=True, version='2.8', nombre='Usuario de Prueba', tienda='https://ejemplo.com/tienda', whatsapp='573000000000')
+comunes = dict(ok=True, version='2.9', nombre='Usuario de Prueba', tienda='https://ejemplo.com/tienda', whatsapp='573000000000')
 R = {
  'cliente': {'panel': dict(comunes, admin=False, tipo='Distribuidor', saldo=1250000, recargaMin=5000, soporteMaxMb=5, pago='Datos de pago de ejemplo', recargaAuto=None, llaves=[dict(banco='Bancolombia', llave='@ejemplo', titular='Titular de Ejemplo')],
     ofertas=[dict(plataforma=p, disponibles=d, precio=15000) for p, d in [('Netflix', 8), ('Disney+', 2), ('Netflix Privado', 4)]],
@@ -29,7 +29,7 @@ R = {
   'adminClientes': dict(ok=True, tipos=['Cliente', 'Distribuidor', 'Mayorista'], precios=[dict(plataforma=p, Cliente=15000, Distribuidor=13000, Mayorista=12000) for p in ['Netflix', 'Disney+']], clientes=clis),
   'adminPyg': dict(ok=True, titulo='PYG 2026', meses=MES, categorias=[dict(id='PUBLICIDAD', nombre='Publicidad')], gastos=[dict(concepto='Publicidad', fecha='01/12/2026', detalle='Anuncios', valor=50000)], filas=[dict(seccion=True, concepto='INGRESOS'), fila('Ventas de pantallas', 2450000), dict(seccion=True, concepto='COSTOS'), fila('Costo de cuentas', 900000), fila('Total gastos financieros', 20000), fila('Total otros gastos', 80000), fila('UTILIDAD NETA', 1450000)]),
   'adminProveedor': dict(ok=True, configurado=True, activador=True, url='https://ejemplo.com', saldo=125000, sync='28/12/2026 10:00', propio='Mi tienda', nombre='Más plataformas', catalogo=[dict(id=i, titulo=t, cat='Cuenta completa', stock=i * 3, costo=9000, precio=14000 if i else 0, mostrar=bool(i)) for i, t in enumerate(['HBO Max Platino pantalla', 'Prime Video', 'Spotify Premium 3 meses', 'Crunchyroll'])], compras=[dict(numero='PV-1', fecha='28/12/2026', cliente='Cliente de Prueba', usuario='clienteprueba', producto='Prime Video', costo=9000, precio=14000, estado='Entregado')]),
-  'adminSistema': dict(ok=True, version='2.8', clientes=120, verificados=110, perfiles=74, correosRestantes=88, celdas=123456, buzon=True, activadorPagos=True)}}
+  'adminSistema': dict(ok=True, version='2.9', clientes=120, verificados=110, perfiles=74, correosRestantes=88, celdas=123456, buzon=True, activadorPagos=True)}}
 FALSO = "sessionStorage.setItem('tk','x');var RR=%s;function _c(b){return new Proxy({},{get:function(_,n){if(n=='withSuccessHandler')return _c;if(n=='withFailureHandler')return function(){return _c(b)};return function(){var r=RR[n]?JSON.parse(JSON.stringify(RR[n])):{ok:false,error:'x '+n};setTimeout(function(){b&&b(r)},20)}}})}window.google={script:{run:_c()}};"
 def recorrido(g, cual, eq):
     """Usa la barra como una persona: baja, cambia de sección y mira si los controles están en pantalla."""
@@ -62,8 +62,37 @@ def recorrido(g, cual, eq):
         g.locator('.barra-inf button', has_text='Más').tap(); g.wait_for_timeout(200); g.locator('.mitem', has_text='Instalar app').tap(); g.wait_for_timeout(300); ok('menu Instalar app', g.locator('a.baja').count() == 1 and g.locator('a.baja').get_attribute('href').endswith('.apk')); g.screenshot(path='capturas/uso-%s-4.png' % eq, full_page=True)
     except Exception as e: ok('error ' + str(e)[:300], False)
     return n
+def en_la_app(p):
+    """La tienda dentro de la app de Android: primera vez (descarga) y siguientes (copia guardada)."""
+    n = 0; nav = p.chromium.launch(); web = os.path.join('..', 'web')
+    for version in ('app-1.0.0.js', os.path.join(web, 'app.js')):
+        for cual, html in paginas.items():
+            for rol in ('cliente', 'admin'):
+                ctx = nav.new_context(**dict(p.devices['Pixel 7'], device_scale_factor=1)); g = ctx.new_page(); errs = []
+                g.on('pageerror', lambda e: errs.append(str(e)))
+                def servir(r):
+                    ruta = r.request.url.split('/')[-1]
+                    if r.request.method == 'POST':
+                        d = json.loads(r.request.post_data)
+                        return r.fulfill(json={'ok': True, 'version': 'x', 'html': html} if d['fn'] == 'pagina' else R[rol].get(d['fn'], {'ok': False, 'error': 'x'}), headers={'Access-Control-Allow-Origin': '*'})
+                    r.fulfill(path=version if ruta == 'app.js' else os.path.join(web, ruta or 'index.html'))
+                g.route('https://app.test/**', servir)
+                g.add_init_script("window.URL_TIENDA_PRUEBA='https://app.test/exec';try{localStorage.setItem('tk','x')}catch(e){}")
+                for vez in ('primera', 'siguiente'):
+                    g.goto('https://app.test/'); g.wait_for_function("window.S&&S.d", timeout=15000); g.wait_for_timeout(500)
+                    for s in g.evaluate("(S.d.admin?SECCIONES_ADMIN:SECCIONES).map(x=>x[0])"):
+                        g.evaluate("v=>{var t=(S.d.admin?SECCIONES_ADMIN:SECCIONES).filter(x=>x[0]==v)[0];t[3]?window[t[3]]('',v):ir(v);scrollTo(0,0)}", s); g.wait_for_timeout(350)
+                        m = g.evaluate("""()=>{var q=s=>document.querySelector(s).getBoundingClientRect(),t=q('.topbar'),c=document.querySelector('.main').firstElementChild.getBoundingClientRect();
+                          return {barra:[t.left,t.top,t.width],contenido:Math.round(c.top),restos:document.querySelectorAll('#carga,#otra,#txt').length,W:innerWidth}}""")
+                        bien = m['barra'][0] == 0 and m['barra'][1] >= 0 and m['barra'][2] == m['W'] and m['contenido'] >= 56 and not m['restos'] and not errs
+                        print('OK   ' if bien else 'FALLA', cual, 'app', version.split('/')[-1], vez, rol, s, '' if bien else m, errs)
+                        if cual == 'despues' and not bien: n += 1
+                        if rol == 'cliente' and vez == 'siguiente' and version == 'app-1.0.0.js' and s in ('tienda', 'mis', 'recargar'): g.screenshot(path='capturas/app-%s-%s.png' % (cual, s))
+                ctx.close()
+    nav.close(); return n
 fallas = 0
 with sync_playwright() as p:
+    fallas += en_la_app(p)
     casos = [('android', p.chromium, p.devices['Pixel 7']), ('android-pequeno', p.chromium, dict(p.devices['Pixel 7'], viewport=dict(width=360, height=640))), ('iphone', p.webkit, p.devices['iPhone 14']), ('iphone-horizontal', p.webkit, p.devices['iPhone 14 Pro Max landscape']), ('pc', p.chromium, dict(viewport=dict(width=1366, height=768)))]
     for eq, motor, disp in casos:
         nav = motor.launch(); movil = eq != 'pc'

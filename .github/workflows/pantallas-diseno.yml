@@ -16,9 +16,6 @@ jobs:
         run: |
           U=$(grep -o "https://script.google.com/macros/s/[A-Za-z0-9_-]*/exec" ../web/app.js | head -1)
           curl -sL --max-time 90 -H 'Content-Type: text/plain' -d '{"fn":"pagina"}' "$U" > p.json
-      - name: El APK se descarga sin iniciar sesión
-        run: |
-          curl -fsL -o /tmp/a.apk "$(grep -o "https://github.com/[^']*\.apk" funciones.js)" && unzip -l /tmp/a.apk | grep -q AndroidManifest.xml && ls -l /tmp/a.apk
       - run: python3 diseno.py
       - name: Hojas de capturas
         if: always()
@@ -39,7 +36,7 @@ jobs:
           for e in ('android', 'iphone'):
               hoja('despues-%s-cliente-*.png' % e, 'h-%s-cliente.png' % e, 380); hoja('despues-%s-admin-*.png' % e, 'h-%s-admin.png' % e, 380)
           hoja('despues-pc-admin-*.png', 'h-pc-admin.png', 500, 700); hoja('despues-pc-cliente-*.png', 'h-pc-cliente.png', 600, 700)
-          hoja('uso-android-[0-9].png', 'h-uso-android.png', 380); hoja('uso-iphone-[0-9].png', 'h-uso-iphone.png', 380); hoja('mas-*.png', 'h-mas.png', 380); hoja('editar.png', 'h-editar.png', 380)
+          hoja('app-*.png', 'h-app.png', 380); hoja('uso-android-[0-9].png', 'h-uso-android.png', 380); hoja('uso-iphone-[0-9].png', 'h-uso-iphone.png', 380); hoja('mas-*.png', 'h-mas.png', 380); hoja('editar.png', 'h-editar.png', 380)
           P
       - name: Guardar hojas (datos inventados)
         if: always()

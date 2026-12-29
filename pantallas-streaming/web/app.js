@@ -73,5 +73,8 @@
       carga.hidden = true; otra.hidden = false; otra.onclick = iniciar;
     });
   }
-  iniciar();
+  /* Hay que esperar a que esta página termine de cargar: antes de eso document.open() no la reemplaza
+     y la tienda queda dentro de la pantalla de carga, con sus estilos. */
+  function listo() { setTimeout(iniciar, 0); }
+  if (document.readyState === 'complete') listo(); else window.addEventListener('load', listo);
 })();
