@@ -1,0 +1,24 @@
+name: Pantallas Streaming (enlaces de la app)
+on:
+  push:
+    branches: [pantallas-streaming]
+    paths: ['.github/workflows/pantallas-enlaces.yml', 'pantallas-streaming/pruebas/enlaces.sh', 'pantallas-streaming/android/app/src/**']
+permissions: { contents: read }
+jobs:
+  enlaces:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: App de prueba con dos botones (no se publica)
+        run: |
+          cat > pantallas-streaming/web/index.html <<'H'
+          <!DOCTYPE html><html><head><base target="_top"><meta name="viewport" content="width=device-width"></head><body style="background:#fff;font-size:30px">
+          <button style="font-size:30px;padding:30px" onclick="window.open('https://wa.me/573000000000?text='+encodeURIComponent('Venció ⚠'),'_blank','noopener');this.textContent='LISTOUNO'">AVISARUNO</button><br><br>
+          <a style="padding:30px;display:inline-block" href="https://wa.me/573000000001" target="_blank" rel="noopener">ENLACEDOS</a></body></html>
+          H
+          cd pantallas-streaming/android; echo "sdk.dir=$ANDROID_HOME" > local.properties; ./gradlew :app:assembleDebug --no-daemon -q; cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/p.apk"
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: true, script: bash pantallas-streaming/pruebas/enlaces.sh }

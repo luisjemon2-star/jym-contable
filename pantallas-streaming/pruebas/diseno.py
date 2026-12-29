@@ -52,8 +52,8 @@ def recorrido(g, cual, eq):
         if cual == 'antes': return n
         g.fill('#fq', 'Prueba 27'); g.wait_for_timeout(600); ok('buscar encuentra 1 perfil', g.locator('.tj tbody tr').count() == 1 and g.evaluate("document.activeElement.id") == 'fq')
         g.fill('#fq', ''); g.wait_for_timeout(500); g.select_option('select[aria-label=Estado]', 'Vencido'); g.wait_for_timeout(200); ok('filtra vencidos', g.locator('.tj tbody tr').count() == 10)
-        g.evaluate("window._u=[];window.open=function(u){_u.push(u)}")
-        g.locator('button', has_text='Avisar').first.tap(); u = g.evaluate('_u[0]'); print('FALLA?' if 0 else 'Error-dato', str(u)[:200], g.locator('button', has_text='Avisar').count()); ok('Avisar abre WhatsApp con el mensaje', bool(u) and u.startswith('https://wa.me/573000000000?text=') and 'VENCI' in u.upper())
+        g.evaluate("window._u=[];window.open=function(u){_u.push(u)};0")
+        g.locator('button', has_text='Avisar').first.tap(); u = g.evaluate('_u[0]'); ok('Avisar abre WhatsApp con el mensaje', bool(u) and u.startswith('https://wa.me/573000000000?text=') and 'VENCI' in u.upper())
         g.locator('.tj input[type=checkbox]').nth(1).tap(); g.wait_for_timeout(300); ok('boton flotante Enviar', ver('button.flota')); g.screenshot(path='capturas/uso-%s-1.png' % eq)
         g.locator('button.flota').tap(); g.wait_for_timeout(300); ok('abre los mensajes', g.locator('#modal textarea').count() == 1); g.evaluate("cerrarModal();S.sel={};S.fi.estado='';pintar()")
         tocar('Cuentas'); g.screenshot(path='capturas/uso-%s-2.png' % eq); g.fill('#fq', 'nohay'); g.wait_for_timeout(500); ok('Cuentas: busqueda vacia avisa', g.get_by_text('No hay cuentas').count() == 1); g.fill('#fq', 'C07'); g.wait_for_timeout(500); ok('Cuentas: encuentra una', g.locator('.grid>.prod').count() == 1); g.fill('#fq', ''); g.wait_for_timeout(500)
