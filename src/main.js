@@ -129,6 +129,17 @@ function migrate() {
     S.settings.gmfFix193 = true;
     if (n) gmfCorregidos = { n, valor };
   }
+  // 1.11: la causación de un ingreso ya no suma dinero a la cuenta, y un ingreso que llega a una tarjeta baja la deuda.
+  // Los registros que ya existían conservan el efecto con el que se cuadraron los saldos (no cambia ningún saldo).
+  if (!S.settings.fix1110) {
+    const tcs = new Set(cards(true).map((a) => a.name.toUpperCase().trim()));
+    const U2 = (x) => (x || '').toUpperCase().trim();
+    for (const m of S.movs) {
+      if (U2(m.d) === 'INGRESO' && U2(m.t) === CAUS && m.g && !tcs.has(U2(m.g))) m.legacyCaja = 1;
+      if (U2(m.d) === 'INGRESO' && (U2(m.t) === PD || U2(m.t) === CART) && tcs.has(U2(m.g))) m.legacyTc = 1;
+    }
+    S.settings.fix1110 = true;
+  }
 }
 
 // ---------- Clasificación visual de un movimiento ----------
@@ -1012,9 +1023,9 @@ function movForm(m0, pl0, e0, pre) {
       ${!P || plantilla === 'gasto' ? `<label class="f"><span>Grupo</span><select id="fd">${grupos().map((g) => `<option ${g === m.d ? 'selected' : ''}>${g}</option>`).join('')}</select></label>` : ''}
       ${conceptoField}
       ${!P || ['gasto', 'ingreso', 'prestamo'].includes(plantilla) ? `<label class="f"><span>Tipo de pago</span><div class="seg" id="ft">
-        <button type="button" data-t="${PD}" class="${m.t === PD ? 'on' : ''}">Pago directo</button><button type="button" data-t="${CAUS}" class="${m.t === CAUS ? 'on' : ''}">${plantilla === 'prestamo' ? 'Presté' : 'Causación'}</button><button type="button" data-t="${CART}" class="${m.t === CART ? 'on' : ''}">${plantilla === 'prestamo' ? 'Me pagaron' : 'Cartera'}</button></div>
+        ${plantilla === 'prestamo' ? '' : `<button type="button" data-t="${PD}" class="${m.t === PD ? 'on' : ''}">Pago directo</button>`}<button type="button" data-t="${CAUS}" class="${m.t === CAUS ? 'on' : ''}">${plantilla === 'prestamo' ? 'Presté' : 'Causación'}</button><button type="button" data-t="${CART}" class="${m.t === CART ? 'on' : ''}">${plantilla === 'prestamo' ? 'Me pagaron' : 'Cartera'}</button></div>
         <div class="hint">${m.t === CAUS ? (plantilla === 'prestamo' ? 'Sale de la cuenta elegida y queda por cobrar.' : 'Queda por pagar/cobrar; no mueve dinero todavía.') : m.t === CART ? 'Pago o cobro de algo causado antes.' : 'Mueve dinero hoy.'}</div></label>` : ''}
-      ${plantilla === 'prestamo' && m.t === CAUS ? `<label class="f"><span>Cuenta de donde sale</span><div class="chips">${banks().map((c) => `<button type="button" class="chip ${m.e === c.name ? 'on' : ''}" data-e="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div></label>` : ''}
+      ${plantilla === 'prestamo' && m.t === CAUS ? `<label class="f"><span>Cuenta o tarjeta de donde sale</span><div class="chips">${[...banks(), ...cards()].map((c) => `<button type="button" class="chip ${m.e === c.name ? 'on' : ''}" data-e="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div></label>` : ''}
       ${needMedio && !(plantilla === 'prestamo' && m.t === CAUS) ? `<label class="f"><span>${medioLbl}</span><div class="chips">${medios.map((c) => `<button type="button" class="chip ${m.g === c.name ? 'on' : ''}" data-g="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div></label>` : ''}
       <div class="two"><label class="f"><span>Fecha</span><input type="date" id="ff" value="${m.f}"></label>
       <label class="f"><span>Tercero${m.t !== PD || plantilla === 'prestamo' || plantilla === 'anticipo' ? '' : ' (opcional)'}</span><button type="button" class="tpick" id="fi">${m.i ? `<b>${esc(m.i)}</b>` : '<span>Elegir del maestro</span>'}<span>›</span></button></label></div>
@@ -1048,6 +1059,9 @@ function movForm(m0, pl0, e0, pre) {
       if (plantilla === 'anticipo' && !m.h) return toast('Elige el tercero del anticipo');
       if ([MED_ANT_CLI, MED_ANT_PRO].includes(m.g) && m.t !== CART) return toast('Los anticipos solo se usan para cruzar una cuenta por cobrar o por pagar (Cartera)');
       if (!m.e && m.d !== 'TRASLADO_DE_FONDOS' && plantilla !== 'prestamo') return toast('Elige el concepto');
+      if (plantilla === 'prestamo' && m.t === CAUS && !m.e) return toast('Elige la cuenta o tarjeta de donde salió el dinero');
+      // Todo pago directo o pago de cartera mueve dinero: necesita la cuenta, tarjeta o anticipo con que se hizo
+      if ((m.t === PD || m.t === CART) && !m.g) return toast(m.t === CART && (m.d === 'INGRESO' || m.d === 'PRESTAMOS') ? 'Elige la cuenta donde entró el dinero' : 'Elige la forma de pago');
       if (plantilla === 'traslado' && !m.e) return toast('Elige la cuenta destino');
       if (m.t !== CAUS && !m.g && !(plantilla === 'prestamo')) return toast('Elige la forma de pago');
       if (plantilla === 'prestamo' && m.t === CAUS && !m.e) return toast('Elige la cuenta de donde sale');
@@ -1503,9 +1517,9 @@ function monthChart(ym) {
   const t = today(), cut = t.startsWith(ym) ? t : b;
   let ci = 0, ce = 0;
   const acI = [], acE = [];
-  days.forEach((d) => { ci += d.ing; ce += d.cos + d.gas; acI.push(d.f <= cut ? ci : null); acE.push(d.f <= cut ? ce : null); });
+  days.forEach((d) => { ci += d.ing; ce += d.cos + d.gas + d.fin; acI.push(d.f <= cut ? ci : null); acE.push(d.f <= cut ? ce : null); });
   const pm = presupuestoMes(S.movs, S.presupuesto, ym, 0);
-  const n = days.length, series = [{ name: 'Ingresos acumulados', color: SERIE.ing, values: acI }, { name: 'Costos + gastos acumulados', color: SERIE.gas, values: acE }];
+  const n = days.length, series = [{ name: 'Ingresos acumulados', color: SERIE.ing, values: acI }, { name: 'Costos, gastos y financieros acumulados', color: SERIE.gas, values: acE }];
   if (pm.gastoProy) series.push({ name: 'Presupuesto de gasto', color: 'var(--ink-3)', dash: true, values: days.map((_, i) => (pm.gastoProy * (i + 1)) / n) });
   return { html: lineChart({ id: 'chMes' + ym, labels: days.map((d) => fdate(d.f)), series }), ci, ce, days };
 }
@@ -1513,23 +1527,23 @@ function renderGraficas() {
   const ym = S.settings.hasta.slice(0, 7);
   grafYear = grafYear || +ym.slice(0, 4);
   const mc = monthChart(ym);
-  const yr = reporteAnual(S.movs, grafYear);
-  const tot = yr.reduce((a, m) => ({ ing: a.ing + m.ing, cos: a.cos + m.cos, gas: a.gas + m.gas, util: a.util + m.util }), { ing: 0, cos: 0, gas: 0, util: 0 });
+  const yr = reporteAnual(S.movs, grafYear, S.activos || []);
+  const tot = yr.reduce((a, m) => ({ ing: a.ing + m.ing, cos: a.cos + m.cos, gas: a.gas + m.gas, fin: a.fin + m.fin, util: a.util + m.util }), { ing: 0, cos: 0, gas: 0, fin: 0, util: 0 });
   const years = [...new Set(S.movs.map((m) => +m.f.slice(0, 4)))].sort();
   const d = mc.days;
   $('#app').innerHTML = back('¿Cómo voy?', `Mes de ${MESL[+ym.slice(5) - 1].toLowerCase()} y año ${grafYear}`) +
     `<section class="sec"><div class="sec-h"><h2>Este mes, día a día</h2></div><div class="panel pad">
-      <div class="flow" style="margin-bottom:12px"><div style="background:var(--fog)"><div class="k">Ingresos</div><div class="q num" style="color:var(--in)">${money(mc.ci)}</div></div><div style="background:var(--fog)"><div class="k">Costos + gastos</div><div class="q num" style="color:var(--out)">${money(mc.ce)}</div></div></div>
+      <div class="flow" style="margin-bottom:12px"><div style="background:var(--fog)"><div class="k">Ingresos</div><div class="q num" style="color:var(--in)">${money(mc.ci)}</div></div><div style="background:var(--fog)"><div class="k">Costos, gastos y financieros</div><div class="q num" style="color:var(--out)">${money(mc.ce)}</div></div></div>
       ${mc.html}</div></section>
     <section class="sec"><div class="sec-h"><h2>Movimiento diario</h2></div><div class="panel pad">${barChart({ id: 'chDia', labels: d.map((x) => String(+x.f.slice(8))), height: 190,
       series: [{ name: 'Ingreso', color: SERIE.ing, values: d.map((x) => x.ing) }, { name: 'Costo', color: SERIE.cos, values: d.map((x) => x.cos) }, { name: 'Gastos', color: SERIE.gas, values: d.map((x) => x.gas) }] })}</div></section>
     <section class="sec"><div class="sec-h"><h2>Análisis anual</h2>${years.length > 1 ? `<select class="range" id="gy">${years.map((y) => `<option ${y === grafYear ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}</div>
       <div class="panel pad">${barChart({ id: 'chAno', labels: MES, height: 230,
-        series: [{ name: 'Ingreso', color: SERIE.ing, values: yr.map((m) => m.ing) }, { name: 'Costo', color: SERIE.cos, values: yr.map((m) => m.cos) }, { name: 'Gastos', color: SERIE.gas, values: yr.map((m) => m.gas) }],
+        series: [{ name: 'Ingreso', color: SERIE.ing, values: yr.map((m) => m.ing) }, { name: 'Costo', color: SERIE.cos, values: yr.map((m) => m.cos) }, { name: 'Gastos', color: SERIE.gas, values: yr.map((m) => m.gas) }, { name: 'Financieros y 4x1000', color: 'var(--ink-3)', values: yr.map((m) => m.fin) }],
         line: { name: 'Utilidad', color: SERIE.util, values: yr.map((m) => m.util) } })}
-      <table class="pl" style="margin-top:12px"><tr><td>Ingresos del año</td><td class="num">${money(tot.ing)}</td></tr><tr><td>Costos</td><td class="num">${money(tot.cos)}</td></tr><tr><td>Gastos</td><td class="num">${money(tot.gas)}</td></tr>
+      <table class="pl" style="margin-top:12px"><tr><td>Ingresos del año</td><td class="num">${money(tot.ing)}</td></tr><tr><td>Costos</td><td class="num">${money(tot.cos)}</td></tr><tr><td>Gastos</td><td class="num">${money(tot.gas)}</td></tr><tr><td>Gastos financieros y 4x1000</td><td class="num">${money(tot.fin)}</td></tr>
       <tr class="tot"><td>Utilidad del año</td><td class="num" style="color:${tot.util >= 0 ? 'var(--in)' : 'var(--out)'}">${money(tot.util)}</td></tr></table>
-      <details class="more" style="margin-top:8px"><summary>Ver tabla por mes</summary><table class="pl">${yr.filter((m) => m.ing || m.cos || m.gas).map((m) => `<tr><td>${MESL[m.mes - 1]}</td><td class="num" style="text-align:right">${money(m.util)}</td></tr><tr class="sub"><td>Ingreso ${money(m.ing)} · Costo ${money(m.cos)} · Gastos ${money(m.gas)}</td><td></td></tr>`).join('')}</table></details>
+      <details class="more" style="margin-top:8px"><summary>Ver tabla por mes</summary><table class="pl">${yr.filter((m) => m.ing || m.cos || m.gas || m.fin).map((m) => `<tr><td>${MESL[m.mes - 1]}</td><td class="num" style="text-align:right">${money(m.util)}</td></tr><tr class="sub"><td>Ingreso ${money(m.ing)} · Costo ${money(m.cos)} · Gastos ${money(m.gas)}</td><td></td></tr>`).join('')}</table></details>
       </div></section>`;
   bindBack();
   const gy = $('#gy'); if (gy) gy.onchange = () => { grafYear = +gy.value; renderGraficas(); };
@@ -2085,7 +2099,7 @@ function huella(D) {
   for (const ym of months) {
     const a = ym + '-01', b = lastOfMonth(a);
     const p = pyg(D.movs, a, b, D.activos || []);
-    out[ym] = { bal: balances(D.movs, acc, a, b).map((x) => Math.round(x.saldo)), pyg: [p.ingresos, p.costos, p.gastos, p.financieros, p.neta].map(Math.round), rep: reporteAnual(D.movs, +ym.slice(0, 4)).map((x) => [x.ing, x.cos, x.gas].map(Math.round)) };
+    out[ym] = { bal: balances(D.movs, acc, a, b).map((x) => Math.round(x.saldo)), pyg: [p.ingresos, p.costos, p.gastos, p.financieros, p.neta].map(Math.round), rep: reporteAnual(D.movs, +ym.slice(0, 4), D.activos || []).map((x) => [x.ing, x.cos, x.gas].map(Math.round)) };
   }
   setParams(S.params);
   return out;
@@ -2138,6 +2152,12 @@ function aplicarOps(D, ops) {
       const k = SKINS.find((x) => x[0] === (o.set || {}).skin);
       Object.assign(a, o.set || {}, k && k[2] && !(o.set || {}).color ? { color: k[2] } : {});
       log.push(o.motivo || `${a.name}: diseño actualizado`);
+    } else if (o.op === 'del') {
+      const i = D.movs.findIndex((x) => x.id === o.id);
+      if (i < 0) { log.push(`✓ Ya no estaba: ${o.motivo || o.id}`); continue; }
+      const m = D.movs[i];
+      if (Object.entries(o.match || {}).some(([k, v]) => (typeof v === 'number' ? Math.abs((+m[k] || 0) - v) > 0.5 : m[k] !== v))) { log.push(`⚠ Omitido ${o.id}: el registro ya no coincide`); continue; }
+      D.movs.splice(i, 1); log.push(o.motivo || `Registro ${o.id} eliminado`);
     } else if (o.op === 'add') {
       if (D.movs.some((x) => x.id === o.mov.id)) continue;
       D.movs.push({ ...o.mov }); log.push(o.motivo || `Registro agregado ${o.mov.id}`);
@@ -2152,7 +2172,9 @@ function paqueteSheet(pq) {
   const before = huella(D);
   const log = aplicarOps(D, pq.ops);
   const after = huella(D);
-  const diffs = Object.keys(before).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  // Un archivo puede corregir el P&G (pq.permitePyg) pero nunca los saldos de bancos y tarjetas
+  const diffs = Object.keys({ ...before, ...after }).filter((k) => pq.permitePyg ? JSON.stringify((before[k] || {}).bal) !== JSON.stringify((after[k] || {}).bal) : JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  const pygCambia = pq.permitePyg ? Object.keys({ ...before, ...after }).sort().filter((k) => JSON.stringify((before[k] || {}).pyg) !== JSON.stringify((after[k] || {}).pyg)).map((k) => ({ ym: k, a: (before[k] || { pyg: [0, 0, 0, 0, 0] }).pyg, b: (after[k] || { pyg: [0, 0, 0, 0, 0] }).pyg })) : [];
   setParams(D.params);
   const corte = pq.corte || '9999-12-31';
   const c1 = cartera(D.movs, D.terceros, corte), an = anticipos(D.movs, D.terceros, corte);
@@ -2163,7 +2185,8 @@ function paqueteSheet(pq) {
   const tocados = [...new Set([...c0.cxc, ...c0.cxp, ...c1.cxc, ...c1.cxp].map((x) => x.id))].filter((id) => saldo(c0.cxc, id) !== saldo(c1.cxc, id) || saldo(c0.cxp, id) !== saldo(c1.cxp, id));
   const nombre = (id) => ([...c0.cxc, ...c0.cxp, ...c1.cxc, ...c1.cxp].find((x) => x.id === id) || {}).n || id;
   openSheet(`<h3>${esc(pq.titulo || 'Archivo de cambios')}</h3><p class="sub">${log.length} cambios. Revisa antes de aplicar.</p>
-    <div class="verdict ${diffs.length ? 'bad' : 'good'}">${diffs.length ? `<b>No se puede aplicar:</b> cambiaría los saldos o el P&G en ${diffs.join(', ')}.` : '<b>Verificado:</b> los saldos de bancos y tarjetas y el P&G de todos los meses quedan idénticos.'}</div>
+    <div class="verdict ${diffs.length ? 'bad' : 'good'}">${diffs.length ? `<b>No se puede aplicar:</b> cambiaría los saldos ${pq.permitePyg ? 'de bancos o tarjetas' : 'o el P&G'} en ${diffs.join(', ')}.` : pq.permitePyg ? '<b>Verificado:</b> los saldos de bancos y tarjetas de todos los meses quedan idénticos. Solo cambia el Estado de resultados donde se indica abajo.' : '<b>Verificado:</b> los saldos de bancos y tarjetas y el P&G de todos los meses quedan idénticos.'}</div>
+    ${pygCambia.length ? `<div class="sec-h"><h2>Estado de resultados que cambia</h2></div><div class="panel" style="padding:4px 12px;margin-bottom:12px"><table class="pl"><tr><td><b>Mes</b></td><td class="num"><b>Ingresos</b></td><td class="num"><b>Gastos y fin.</b></td><td class="num"><b>Utilidad</b></td></tr>${pygCambia.map((x) => `<tr><td>${MESL[+x.ym.slice(5) - 1]} ${x.ym.slice(0, 4)}</td><td class="num">${money(x.a[0])}<br>→ ${money(x.b[0])}</td><td class="num">${money(x.a[2] + x.a[3])}<br>→ ${money(x.b[2] + x.b[3])}</td><td class="num">${money(x.a[4])}<br>→ <b>${money(x.b[4])}</b></td></tr>`).join('')}</table></div>` : ''}
     <div class="sec-h"><h2>Saldos de cartera que cambian${pq.corte ? ` (al ${fdate(pq.corte, true)})` : ''}</h2></div>
     <div class="panel" style="padding:4px 12px;margin-bottom:12px"><table class="pl">${tocados.map((id) => `<tr><td>${esc(nombre(id))}</td><td class="num muted">${money(saldo(c0.cxc, id) - saldo(c0.cxp, id))}</td><td class="num">${money(saldo(c1.cxc, id) - saldo(c1.cxp, id))}</td></tr>`).join('')}
       ${antRows.map((x) => `<tr><td>${esc(x.n)} · anticipo recibido (le debes)</td><td class="num muted">${money(x.v0)}</td><td class="num">${money(x.v1)}</td></tr>`).join('')}</table>

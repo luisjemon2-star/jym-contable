@@ -129,8 +129,10 @@ export function bankEffect(m, acc) {
   const A = U(acc), d = U(m.d), e = U(m.e), t = U(m.t), g = U(m.g), s = +m.s || 0, q = +m.q || 0;
   let v = 0;
   if (g === A) {
+    // Una causación de ingreso no mueve dinero (solo crea la cuenta por cobrar). Los registros anteriores a la
+    // 1.11 que la app sí sumaba al banco quedan marcados (legacyCaja) para no cambiar saldos ya cuadrados.
     const isIn =
-      d === 'INGRESO' ||
+      (d === 'INGRESO' && (t !== CAUS || m.legacyCaja)) ||
       (d === 'PRESTAMOS' && t === CART) ||
       (d === 'PASIVOS' && e.startsWith('ACREEDORES') && t === PD) ||
       (e.startsWith('AVANCE TC') && t === PD) ||
@@ -152,8 +154,12 @@ export function tcEffect(m, card) {
   if (t === PD && d === 'TRASLADO_DE_FONDOS' && e === 'SALDOS_INICIALES' && g === C) ing += s;
   if (t === PD && d === 'TRASLADO_DE_FONDOS' && e === C) ing += s;
   if (t === PD && e === 'AVANCE ' + C) egr += s - q;
-  if (t === PD && g === C && !(d === 'TRASLADO_DE_FONDOS' && e === 'SALDOS_INICIALES')) egr += s;
-  if (t === CART && g === C) egr += s;
+  // Un ingreso o devolución que llega a la tarjeta baja la deuda (los registros anteriores a la 1.11 conservan su efecto: legacyTc)
+  const abonoTc = d === 'INGRESO' && !m.legacyTc;
+  if (t === PD && g === C && !(d === 'TRASLADO_DE_FONDOS' && e === 'SALDOS_INICIALES')) { if (abonoTc) ing += s; else egr += s; }
+  if (t === CART && g === C) { if (abonoTc) ing += s; else egr += s; }
+  // Préstamo entregado con la tarjeta ("Presté" desde una TC): sube la deuda de la tarjeta
+  if (d === 'PRESTAMOS' && t === CAUS && e === C) egr += s;
   return { ing, egr };
 }
 
@@ -183,14 +189,16 @@ export function pyg(movs, desde, hasta, activosFijos = []) {
   const porIngreso = {}, porGasto = {}, porCosto = {};
   for (const m of inRange) {
     const d = U(m.d), t = U(m.t), s = +m.s || 0, q = +m.q || 0;
+    // El 4x1000 va UNA sola vez, como gasto financiero; por eso se descuenta del valor del costo o gasto que lo trae
+    const qq = m.g ? q : (t === PD ? q : 0);
     if (m.g) gmf += q;
     if (!acc(t)) continue;
     const cl = claseDe(m);
     if (cl === 'ingreso') { ingresos += s; porIngreso[m.e] = (porIngreso[m.e] || 0) + s; }
-    else if (cl === 'costo') { costos += s; porCosto[m.e] = (porCosto[m.e] || 0) + s; }
+    else if (cl === 'costo') { const v = s - qq; costos += v; porCosto[m.e] = (porCosto[m.e] || 0) + v; }
     else if (cl === 'gasto') {
-      const v = s - (t === PD ? q : 0); porGasto[m.e || d] = (porGasto[m.e || d] || 0) + v;
-    } else if (cl === 'financiero') financieros += s - (t === PD ? q : 0);
+      const v = s - qq; porGasto[m.e || d] = (porGasto[m.e || d] || 0) + v;
+    } else if (cl === 'financiero') financieros += s - qq;
   }
   financieros += gmf;
   for (const a of activosFijos) {
@@ -293,11 +301,14 @@ export function situacion({ movs, accounts, terceros, activos = [], cierres = {}
     return { nombre: a.nombre, saldo: Math.max(0, (+a.financiado || 0) - pagos) };
   });
   const activo = {
-    corriente: [['Efectivo y equivalentes', efectivo], ['Cuentas por cobrar a clientes', clientes], ['Préstamos por cobrar', prestamos], ['Anticipos entregados', pos(an.entregados)], ['Saldos a favor con proveedores', neg(c.cxp)]],
+    corriente: [['Efectivo y equivalentes', efectivo], ['Cuentas por cobrar a clientes', clientes], ['Préstamos por cobrar', prestamos], ['Anticipos entregados', pos(an.entregados)], ['Saldos a favor con proveedores', neg(c.cxp)],
+      // anticipo de cliente aplicado por más de lo recibido: el cliente queda debiendo la diferencia
+      ...(neg(an.recibidos) > 0.5 ? [['Anticipos de clientes aplicados sin recibir', neg(an.recibidos)]] : [])],
     noCorriente: [['Propiedad, planta y equipo (costo)', ppe.reduce((s, a) => s + a.costo, 0)], ['Depreciación acumulada', -ppe.reduce((s, a) => s + a.dep, 0)], ['Otros activos', otros]],
   };
   const pasivo = {
-    corriente: [['Tarjetas de crédito', tc.reduce((a, b) => a + (b.deuda || 0), 0)], ['Cuentas por pagar a proveedores', pos(c.cxp)], ['Anticipos recibidos de clientes', pos(an.recibidos)], ['Saldos a favor de clientes', neg(c.cxc)], ['Obligación por equipos financiados', financiado.reduce((s, x) => s + x.saldo, 0)]],
+    corriente: [['Tarjetas de crédito', tc.reduce((a, b) => a + (b.deuda || 0), 0)], ['Cuentas por pagar a proveedores', pos(c.cxp)], ['Anticipos recibidos de clientes', pos(an.recibidos)], ['Saldos a favor de clientes', neg(c.cxc)], ['Obligación por equipos financiados', financiado.reduce((s, x) => s + x.saldo, 0)],
+      ...(neg(an.entregados) > 0.5 ? [['Anticipos a proveedores aplicados sin entregar', neg(an.entregados)]] : [])],
     noCorriente: [],
   };
   const sum = (rows) => rows.reduce((a, [, v]) => a + v, 0);
@@ -340,7 +351,7 @@ export function pagoPasivos(movs, cards, desde, hasta) {
       const e = U(m.e), t = U(m.t), g = U(m.g), s = +m.s || 0, q = +m.q || 0;
       if ((t === PD || t === CAUS) && e === 'CUOTA ' + C) { r.pagos += s - (t === PD ? q : 0); r.movs.push(m); }
       else if ((t === PD || t === CAUS) && e === 'AVANCE ' + C) { r.avances += s - (t === PD ? q : 0); r.movs.push(m); }
-      else if ((t === PD || t === CART) && g === C) { r.compras += s - (t === PD ? q : 0); r.movs.push(m); }
+      else if ((t === PD || t === CART) && g === C) { r.compras += (U(m.d) === 'INGRESO' && !m.legacyTc ? -1 : 1) * (s - (t === PD ? q : 0)); r.movs.push(m); }
     }
     r.neto = r.pagos - r.avances - r.compras;
     return r;
@@ -350,32 +361,41 @@ export function pagoPasivos(movs, cards, desde, hasta) {
 }
 
 // ---------- Reportes diario (REPORTE MES) y anual (REPORTE ANUAL) ----------
-function repClass(m) {
-  const t = U(m.t), g = U(m.g);
-  if (t !== CAUS && t !== PD) return null;
-  if (isAnticipo(m)) return null;
+// Cada movimiento aporta lo mismo que en el Estado de resultados: ingresos, costos y gastos sin 4x1000,
+// y el 4x1000 con los gastos financieros (fin). Así la utilidad diaria/anual cuadra con el P&G.
+function repVals(m) {
+  const t = U(m.t), s = +m.s || 0, q = +m.q || 0, qq = m.g ? q : (t === PD ? q : 0);
+  const r = { ing: 0, cos: 0, gas: 0, fin: m.g ? q : 0 };
+  if (t !== CAUS && t !== PD) return r;
   const cl = claseDe(m);
-  if (cl === 'ingreso') return 'ing';
-  if (cl === 'costo') return 'cos';
-  if (cl === 'gasto' || (cl === 'financiero' && U(m.d).startsWith('GASTOS'))) return t === PD && g === 'ANTICIPO CLIENTES' ? null : 'gas';
-  return null;
+  if (cl === 'ingreso') r.ing += s;
+  else if (cl === 'costo') r.cos += s - qq;
+  else if (cl === 'gasto') r.gas += s - qq;
+  else if (cl === 'financiero') r.fin += s - qq;
+  return r;
 }
 export function reporteDiario(movs, desde, hasta) {
   const days = {};
-  for (let d = desde; d <= hasta; d = nextDay(d)) days[d] = { f: d, ing: 0, cos: 0, gas: 0 };
+  for (let d = desde; d <= hasta; d = nextDay(d)) days[d] = { f: d, ing: 0, cos: 0, gas: 0, fin: 0 };
   for (const m of movs) {
-    if (!days[m.f]) continue;
-    const k = repClass(m); if (k) days[m.f][k] += +m.s || 0;
+    const x = days[m.f]; if (!x) continue;
+    const r = repVals(m); x.ing += r.ing; x.cos += r.cos; x.gas += r.gas; x.fin += r.fin;
   }
   return Object.values(days);
 }
-export function reporteAnual(movs, year) {
-  const ms = Array.from({ length: 12 }, (_, i) => ({ mes: i + 1, ing: 0, cos: 0, gas: 0 }));
+export function reporteAnual(movs, year, activos = []) {
+  const ms = Array.from({ length: 12 }, (_, i) => ({ mes: i + 1, ing: 0, cos: 0, gas: 0, fin: 0, dep: 0 }));
   for (const m of movs) {
     if (!m.f.startsWith(year + '-')) continue;
-    const k = repClass(m); if (k) ms[+m.f.slice(5, 7) - 1][k] += +m.s || 0;
+    const x = ms[+m.f.slice(5, 7) - 1], r = repVals(m);
+    x.ing += r.ing; x.cos += r.cos; x.gas += r.gas; x.fin += r.fin;
   }
-  ms.forEach((x) => (x.util = x.ing - x.cos - x.gas));
+  ms.forEach((x, i) => {
+    const a = `${year}-${String(i + 1).padStart(2, '0')}-01`, b = new Date(Date.UTC(+year, i + 1, 0)).toISOString().slice(0, 10);
+    for (const af of activos) x.dep += depreciacion(af, b) - depreciacion(af, prevDay(a));
+    x.gas += x.dep;
+    x.util = x.ing - x.cos - x.gas - x.fin;
+  });
   return ms;
 }
 function nextDay(iso) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
