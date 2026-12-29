@@ -125,4 +125,4 @@ with sync_playwright() as p:
                 ctx.close()
         nav.close()
 print('Fallas:', fallas); sys.exit(bool(fallas))
-# Última comprobación: página 2.8 publicada
+# Última comprobación: página 2.9 publicada
