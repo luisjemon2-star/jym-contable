@@ -2,7 +2,7 @@ name: Pantallas Streaming (diseño)
 on:
   push:
     branches: [pantallas-streaming]
-    paths: ['pantallas-streaming/pruebas/**', '.github/workflows/pantallas-diseno.yml']
+    paths: ['pantallas-streaming/pruebas/*.py', 'pantallas-streaming/pruebas/*.css', 'pantallas-streaming/pruebas/*.js', '.github/workflows/pantallas-diseno.yml']
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
