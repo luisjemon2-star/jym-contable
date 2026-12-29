@@ -2,6 +2,7 @@ name: Pantallas Streaming (APK)
 on:
   push:
     branches: [pantallas-streaming]
+    paths: ['pantallas-streaming/web/**', 'pantallas-streaming/android/**', '.github/workflows/pantallas.yml']
   workflow_dispatch:
 permissions:
   contents: read

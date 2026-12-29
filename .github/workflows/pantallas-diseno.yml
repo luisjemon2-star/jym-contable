@@ -1,0 +1,46 @@
+name: Pantallas Streaming (diseño)
+on:
+  push:
+    branches: [pantallas-streaming]
+    paths: ['pantallas-streaming/pruebas/**', '.github/workflows/pantallas-diseno.yml']
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  diseno:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: pantallas-streaming/pruebas } }
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install -q playwright pillow && playwright install --with-deps chromium webkit > /dev/null
+      - name: Descargar la página publicada
+        run: |
+          U=$(grep -o "https://script.google.com/macros/s/[A-Za-z0-9_-]*/exec" ../web/app.js | head -1)
+          curl -sL --max-time 90 -H 'Content-Type: text/plain' -d '{"fn":"pagina"}' "$U" > p.json
+      - run: python3 diseno.py
+      - name: Hojas de capturas
+        if: always()
+        run: |
+          python3 - <<'P'
+          import glob
+          from PIL import Image
+          def hoja(patron, salida, w, alto=1700):
+              fs = sorted(glob.glob('capturas/' + patron))
+              if not fs: return
+              ims = []
+              for f in fs:
+                  i = Image.open(f).convert('RGB'); i = i.resize((w, round(i.height * w / i.width))); ims.append(i.crop((0, 0, w, min(i.height, alto))))
+              h = Image.new('RGB', (sum(i.width + 10 for i in ims), max(i.height for i in ims)), 'white'); x = 0
+              for i in ims: h.paste(i, (x, 0)); x += i.width + 10
+              h.save(salida)
+          hoja('antes-android-admin-*.png', 'h-antes.png', 260)
+          for e in ('android', 'iphone'):
+              hoja('despues-%s-cliente-*.png' % e, 'h-%s-cliente.png' % e, 380); hoja('despues-%s-admin-*.png' % e, 'h-%s-admin.png' % e, 380)
+          hoja('despues-pc-admin-*.png', 'h-pc-admin.png', 500, 700); hoja('despues-pc-cliente-*.png', 'h-pc-cliente.png', 600, 700)
+          hoja('mas-*.png', 'h-mas.png', 380); hoja('editar.png', 'h-editar.png', 380)
+          P
+      - name: Guardar hojas (datos inventados)
+        if: always()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view pantallas-pruebas >/dev/null 2>&1 || gh release create pantallas-pruebas --target "$GITHUB_SHA" --prerelease --latest=false --title "Pruebas de diseño (interno)" --notes "Capturas automáticas con datos inventados."
+          gh release upload pantallas-pruebas h-*.png --clobber
