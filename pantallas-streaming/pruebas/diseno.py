@@ -41,7 +41,8 @@ with sync_playwright() as p:
             for rol in ('cliente', 'admin'):
                 ctx = nav.new_context(**dict(disp, device_scale_factor=1)); g = ctx.new_page(); errs = []
                 g.on('pageerror', lambda e: errs.append(str(e)))
-                g.route('https://tienda.test/', lambda r, h=html: r.fulfill(content_type='text/html', body=h.replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><script>' + FALSO % json.dumps(R[rol]) + '</script>', 1)))
+                cuerpo = html.replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><script>' + FALSO.replace('%s', json.dumps(R[rol])) + '</script>', 1)
+                g.route('https://tienda.test/', lambda r: r.fulfill(content_type='text/html; charset=utf-8', body=cuerpo))
                 g.goto('https://tienda.test/'); g.wait_for_function('S.d'); g.wait_for_timeout(300)
                 for s in g.evaluate("(S.d.admin?SECCIONES_ADMIN:SECCIONES).map(x=>x[0])"):
                     g.evaluate("v=>{var t=(S.d.admin?SECCIONES_ADMIN:SECCIONES).filter(x=>x[0]==v)[0];t[3]?window[t[3]]('',v):ir(v);scrollTo(0,0)}", s); g.wait_for_timeout(450)
