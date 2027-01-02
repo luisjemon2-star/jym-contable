@@ -81,6 +81,10 @@ const accNames = () => moneyAcc().map((a) => a.name);
 const moneyAcc = () => S.accounts.filter((a) => a.type !== 'anticipo');
 const banks = (all) => S.accounts.filter((a) => a.type === 'bank' && (all || a.activo !== false));
 const cards = (all) => S.accounts.filter((a) => a.type === 'tc' && (all || a.activo !== false));
+// Medios que se ofrecen para pagar: activos (y el que ya tenía el registro, si se está editando)
+const mediosPago = (actual) => S.accounts.filter((a) => a.type !== 'anticipo' && (a.activo !== false || a.name === actual));
+// Movimientos de saldo inicial de un medio
+const saldosIni = (n) => S.movs.filter((m) => m.g === n && (m.d || '').toUpperCase() === 'TRASLADO_DE_FONDOS' && (m.e || '').toUpperCase() === 'SALDOS_INICIALES');
 const pygS = (d, h) => pyg(S.movs, d, h, S.activos || []);
 const isClosed = (iso) => !!(iso && S.cierres && S.cierres[iso.slice(0, 4)] && S.cierres[iso.slice(0, 4)].cerrado);
 const grupos = () => S.params.grupos.filter((g) => g.activo !== false).map((g) => g.id);
@@ -818,7 +822,9 @@ function walletCard0(b) {
 }
 function renderHome() {
   const { desde, hasta } = S.settings;
-  const bal = balances(S.movs, moneyAcc(), desde, hasta);
+  // Un medio inactivo no se muestra como tarjeta; si aún tiene movimientos, su saldo sigue en los totales
+  const conMov = (b) => Math.abs(b.ini || 0) + (b.ing || 0) + (b.egr || 0) > 0.5;
+  const bal = balances(S.movs, moneyAcc(), desde, hasta).filter((b) => b.activo !== false || conMov(b));
   const liquido = bal.filter((b) => b.type === 'bank').reduce((a, b) => a + b.saldo, 0);
   const deuda = bal.filter((b) => b.type === 'tc').reduce((a, b) => a + b.deuda, 0);
   const p = pygS(desde, hasta);
@@ -836,7 +842,7 @@ function renderHome() {
       <div class="split"><button class="hero-link" data-inf-go="tc">Deuda en tarjetas ›<b class="num neg">${money(deuda)}</b></button>
       <button class="hero-link" data-inf-go="bg">Patrimonio líquido ›<b class="num">${money(liquido - deuda)}</b></button></div>
     </section>
-    <div class="wallet">${bal.map(walletCard).join('')}</div>
+    <div class="wallet">${bal.filter((b) => b.activo !== false).map(walletCard).join('')}</div>${(() => { const x = bal.filter((b) => b.activo === false && Math.abs(b.type === 'tc' ? b.deuda || 0 : b.saldo || 0) > 0.5); return x.length ? `<p class="hint" style="margin:6px 4px 0">Incluye ${x.map((b) => `${esc(b.name)} (inactivo): ${money(b.type === 'tc' ? -(b.deuda || 0) : b.saldo)}`).join(' · ')}</p>` : ''; })()}
     ${pend.length ? `<section class="sec"><div class="sec-h"><h2>Facturas por confirmar</h2><button class="link" data-go="prog">Ver todas</button></div>${pend.slice(0, 3).map(billCard).join('')}</section>` : ''}
     <section class="sec"><div class="sec-h"><h2>Resultado del periodo</h2><button class="link" data-inf-go="pyg">Estado de resultados</button></div>
       <div class="flow">
@@ -1016,6 +1022,8 @@ function movForm(m0, pl0, e0, pre) {
     const medioLbl = plantilla === 'traslado' ? 'Cuenta origen' : plantilla === 'avance' ? 'Cuenta donde recibes el avance' : m.t === CART ? 'Medio de pago / cobro' : 'Forma de pago';
     const medios = plantilla === 'pagotc' || plantilla === 'avance' || plantilla === 'traslado' || plantilla === 'anticipo' ? banks()
       : [...banks(), ...cards(), ...(m.t === CART ? S.accounts.filter((a) => a.type === 'anticipo') : [])];
+    // al editar un registro hecho con un medio que ya está inactivo, se sigue mostrando ese medio
+    if (m.g && !medios.some((c) => c.name === m.g)) { const a = S.accounts.find((c) => c.name === m.g); if (a) medios.push(a); }
     const needMedio = m.t !== CAUS;
     return `<h3>${m0 ? 'Editar movimiento' : 'Nuevo movimiento'}</h3><p class="sub">Se guarda con las mismas columnas de tu BASEDATOS.</p>
       ${m0 ? '' : `<div class="chips" style="margin-bottom:16px">${Object.entries(PLANTILLAS).map(([k, v]) => `<button type="button" class="chip ${plantilla === k ? 'on' : ''}" data-pl="${k}">${v.label}</button>`).join('')}</div>`}
@@ -1317,7 +1325,7 @@ function payAsk(pid, key, direct = false, pre = null) {
   if (!pre) { const av = avisoDePago(pid, key, +p.valor || 0, o.pago, ''); if (av && Math.abs((new Date(av.p.fecha || today()) - new Date(o.pago)) / 864e5) <= 20) pre = { medio: av.p.cuenta, valor: Math.round(av.p.monto * 100) / 100, fecha: av.p.fecha, detId: av.id }; }
   let medio = (pre && pre.medio) || p.medio || '';
   const html = () => `<h3>¿Con qué la pagaste?</h3><p class="sub">${esc(p.nombre)} · ${money(p.valor)}</p>${pre && pre.detId ? '<div class="verdict good" style="margin:0 0 12px">Se usará el aviso de tu banco de este pago: queda registrado una sola vez.</div>' : ''}
-    <label class="f"><span>Medio de pago</span><div class="chips">${S.accounts.map((a) => `<button class="chip ${medio === a.name ? 'on' : ''}" data-g="${esc(a.name)}">${esc(a.name)}</button>`).join('')}</div></label>
+    <label class="f"><span>Medio de pago</span><div class="chips">${mediosPago(medio).map((a) => `<button class="chip ${medio === a.name ? 'on' : ''}" data-g="${esc(a.name)}">${esc(a.name)}</button>`).join('')}</div></label>
     <div class="two"><label class="f"><span>Valor pagado</span><input id="vv" class="num" inputmode="decimal" value="${(pre && pre.valor) || p.valor}"></label><label class="f"><span>Fecha de pago</span><input type="date" id="vf" value="${(pre && pre.fecha) || today()}"></label></div>
     <button class="btn block" id="reg" ${medio ? '' : 'disabled'}>Registrar pago</button>`;
   const mount = (el) => {
@@ -1861,6 +1869,12 @@ function renderParMedios() {
 function medioForm(a0) {
   const a = a0 ? { ...a0, sub: a0.sub || (a0.type === 'tc' ? 'tc' : a0.name === 'EFECTIVO' ? 'efectivo' : 'banco') } : { name: '', type: 'bank', sub: 'banco', num: '', color: COLORES[0], activo: true, cupo: 0, corte: 1, pago: 15, usar: '' };
   const uso = a0 ? usoMedio(a0.name) : 0;
+  // Saldo inicial: al crear o al editar. La fecha por defecto es hoy, o el final del periodo que estás viendo si ya pasó,
+  // para que la tarjeta muestre el saldo de una vez.
+  const si0 = a0 ? saldosIni(a0.name) : [];
+  const fDef = today() > S.settings.hasta ? S.settings.hasta : today();
+  const ini = { v: si0.length ? si0.reduce((x, m) => x + (+m.s || 0), 0) : '', f: si0.length ? si0[0].f : fDef };
+  const otros = uso - si0.length; // movimientos distintos al saldo inicial
   const draw = () => openSheet(`<h3>${a0 ? 'Editar medio de pago' : 'Nuevo medio de pago'}</h3><p class="sub">${a0 ? `${uso} movimientos lo usan. Si cambias el nombre se actualizan todos.` : 'Aparecerá en los formularios y en tus saldos.'}</p>
     <label class="f"><span>Tipo</span><div class="seg" id="mt">${TIPOS_M.map(([k, l]) => `<button data-v="${k}" class="${a.sub === k ? 'on' : ''}" ${a0 && uso && (k === 'tc') !== (a.sub === 'tc') ? 'disabled' : ''}>${l}</button>`).join('')}</div></label>
     <label class="f"><span>Nombre</span><input id="mn" value="${esc(a.name)}" placeholder="${a.sub === 'tc' ? 'TC BANCO *1234' : 'Cta Aho BANCO *1234'}"></label>
@@ -1873,15 +1887,18 @@ function medioForm(a0) {
     <label class="f"><span>Franquicia</span><div class="seg" id="mbr">${['', 'Visa', 'Mastercard', 'Amex'].map((v) => `<button type="button" data-br="${v}" class="${(a.brand || '') === v ? 'on' : ''}">${v || 'Ninguna'}</button>`).join('')}</div></label>` : ''}
     ${a.sub !== 'tc' && a.sub !== 'efectivo' && a.sub !== 'anticipo' ? gmfSelector(gmfTipoDe(a), 'mgmf') : ''}
     <label class="f"><span>${a.skin ? 'Color en listas' : 'Color'}</span><div class="chips">${COLORES.map((c) => `<button class="chip" data-c="${c}" style="background:${c};width:34px;height:34px;padding:0;${a.color === c ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Color ${c}"></button>`).join('')}</div></label>
-    ${!a0 ? `<label class="f"><span>Saldo inicial (opcional)</span><input id="msi" class="num" inputmode="numeric" placeholder="${a.sub === 'tc' ? 'Disponible hoy' : 'Saldo de hoy'}"></label>` : ''}
+    ${!a0 || si0.length <= 1 ? `<div class="two"><label class="f"><span>${a.sub === 'tc' ? 'Cupo disponible inicial' : 'Saldo inicial'}${a0 ? '' : ' (opcional)'}</span><input id="msi" class="num" inputmode="numeric" value="${ini.v === '' ? '' : ini.v}" placeholder="${a.sub === 'tc' ? 'Disponible' : 'Saldo'}"></label><label class="f"><span>Saldo a la fecha</span><input id="msif" type="date" value="${ini.f}"></label></div>
+    ${a.sub === 'tc' ? '<div class="hint" style="margin-top:-6px">En tarjetas se escribe lo disponible: la deuda es el cupo menos lo disponible.</div>' : ''}` : `<div class="hint">Este medio tiene ${si0.length} saldos iniciales; ajústalos desde sus movimientos.</div>`}
     ${a0 ? `<label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ma" ${a.activo !== false ? 'checked' : ''} style="width:auto"><span style="margin:0">Activo (se ofrece en los formularios)</span></label>` : ''}
-    <div class="actions">${a0 && !uso ? '<button class="btn danger" id="mdel">Eliminar</button>' : '<button class="btn ghost" id="mx">Cancelar</button>'}<button class="btn" id="ms">Guardar</button></div>`, (el) => {
+    ${a0 ? `<div class="hint" style="margin:4px 0 10px">${otros > 0 ? `No se puede eliminar: tiene ${otros} movimiento${otros === 1 ? '' : 's'} además del saldo inicial. Para que no aparezca en el inicio ni en los formularios, desmarca <b>Activo</b>.` : 'Puedes eliminarlo: solo tiene su saldo inicial.'}</div>` : ''}
+    <div class="actions">${a0 && otros <= 0 ? '<button class="btn danger" id="mdel">Eliminar</button>' : '<button class="btn ghost" id="mx">Cancelar</button>'}<button class="btn" id="ms">Guardar</button></div>`, (el) => {
     const keep = () => {
       a.name = $('#mn', el).value.trim(); a.num = $('#mnum', el).value.trim(); a.last4 = $('#ml4', el).value.replace(/\D/g, '').slice(0, 4);
       const n = (id) => ($(id, el) ? +String($(id, el).value).replace(/\D/g, '') || 0 : 0);
       if (a.sub === 'tc') { a.cupo = n('#mcupo'); a.corte = n('#mcorte'); a.pago = n('#mpago'); a.usar = $('#musar', el).value.trim(); }
       if ($('#ma', el)) a.activo = $('#ma', el).checked;
-      a._si = n('#msi');
+      // el saldo se guarda aparte para que no se borre al cambiar tipo, color o diseño
+      if ($('#msi', el)) { const v = String($('#msi', el).value).trim(); ini.v = v === '' ? '' : +v.replace(/[^\d]/g, '') || 0; ini.f = $('#msif', el).value || ini.f; }
     };
     $$('#mt [data-v]', el).forEach((b) => (b.onclick = () => { keep(); a.sub = b.dataset.v; a.type = a.sub === 'tc' ? 'tc' : 'bank'; draw(); }));
     $$('[data-c]', el).forEach((b) => (b.onclick = () => { keep(); a.color = b.dataset.c; draw(); }));
@@ -1891,13 +1908,25 @@ function medioForm(a0) {
     $('#mnfc', el).onclick = () => { keep(); leerNfc((r) => { a.last4 = r.last4; a.brand = r.brand; toast(`${r.brand} terminada en ${r.last4}`); draw(); }); };
     if ($('#mapp', el)) $('#mapp', el).onclick = () => { keep(); elegirAppBanco(a, () => draw()); };
     if ($('#mx', el)) $('#mx', el).onclick = closeSheet;
-    if ($('#mdel', el)) $('#mdel', el).onclick = () => { if (!confirm(`¿Eliminar ${a0.name}?`)) return; S.accounts = S.accounts.filter((x) => x !== a0); save(); closeSheet(); render(); };
+    if ($('#mdel', el)) $('#mdel', el).onclick = () => {
+      if (usoMedio(a0.name) - saldosIni(a0.name).length > 0) return toast('Tiene movimientos: desmárcalo como Activo');
+      if (!confirm(`¿Eliminar ${a0.name}${si0.length ? ' y su saldo inicial' : ''}? Desaparece del inicio, de los formularios y de los saldos.`)) return;
+      const o = a0.name, ids = new Set(saldosIni(o).map((m) => m.id));
+      S.movs = S.movs.filter((m) => !ids.has(m.id));
+      S.accounts = S.accounts.filter((x) => x !== a0);
+      // quita sus conceptos automáticos y las referencias que lo usaban
+      for (const g of S.params.grupos) g.conceptos = g.conceptos.filter((c) => !(c.n === o || c.n === 'CUOTA ' + o || c.n === 'AVANCE ' + o) || S.movs.some((m) => m.e === c.n));
+      for (const p of S.programados || []) if (p.medio === o) p.medio = '';
+      for (const f of S.activos || []) if (f.medio === o) f.medio = '';
+      save(); setParams(S.params); closeSheet(); render(); toast(`${o} eliminado`);
+    };
     $('#ms', el).onclick = () => {
       keep();
       if (!a.name) return toast('Escribe el nombre');
       if (S.accounts.some((x) => x.name.toUpperCase() === a.name.toUpperCase() && x !== a0)) return toast('Ya existe un medio con ese nombre');
       if (a.sub === 'tc' && !a.cupo) return toast('Escribe el cupo de la tarjeta');
-      const si = a._si; delete a._si;
+      const si = ini.v === '' ? null : ini.v;
+      if (si && isClosed(ini.f || fDef)) return toast(`El año ${(ini.f || fDef).slice(0, 4)} está cerrado. Elige otra fecha para el saldo.`);
       if (a0 && a0.name !== a.name) {
         const o = a0.name, n2 = a.name;
         for (const m of S.movs) { if (m.g === o) m.g = n2; if (m.e === o) m.e = n2; if (m.e === 'CUOTA ' + o) m.e = 'CUOTA ' + n2; if (m.e === 'AVANCE ' + o) m.e = 'AVANCE ' + n2; }
@@ -1909,8 +1938,13 @@ function medioForm(a0) {
       if (a0) Object.assign(a0, a); else S.accounts.push(a);
       const addC = (gid, n) => { const g = S.params.grupos.find((x) => x.id === gid); if (g && !g.conceptos.some((c) => c.n === n)) g.conceptos.push({ n, activo: true }); };
       if (a.type === 'tc') { addC('PASIVOS', 'CUOTA ' + a.name); addC('PASIVOS', 'AVANCE ' + a.name); } else { addC('TRASLADO_DE_FONDOS', a.name); addC('PRESTAMOS', a.name); }
-      if (!a0 && si) S.movs.push({ id: uid(), f: today(), d: 'TRASLADO_DE_FONDOS', e: 'SALDOS_INICIALES', t: PD, g: a.name, h: '', i: '', m: 'Saldo inicial ' + a.name, n: si, o: 0, p: 0, q: 0, r: 0, s: si });
-      save(); setParams(S.params); closeSheet(); render(); toast('Medio de pago guardado');
+      // saldo inicial: se crea, se actualiza o se quita (si se deja vacío o en cero)
+      const f = ini.f || fDef;
+      const prev = saldosIni(a.name);
+      if (prev.length === 1) { if (si) Object.assign(prev[0], { f, n: si, s: si, m: 'Saldo inicial ' + a.name }); else S.movs = S.movs.filter((m) => m !== prev[0]); }
+      else if (!prev.length && si) S.movs.push({ id: uid(), f, d: 'TRASLADO_DE_FONDOS', e: 'SALDOS_INICIALES', t: PD, g: a.name, h: '', i: '', m: 'Saldo inicial ' + a.name, n: si, o: 0, p: 0, q: 0, r: 0, s: si });
+      save(); setParams(S.params); afterDataChange(); closeSheet(); render();
+      toast(si && f < S.settings.desde ? 'Medio guardado. Su saldo inicial es anterior al periodo y ya está incluido' : 'Medio de pago guardado');
     };
   });
   draw();
